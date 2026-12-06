@@ -249,6 +249,7 @@ img { display: block; }
   padding: 12px 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); cursor: pointer;
 }
 .port:hover { border-color: var(--line-strong); }
+.port.conflict { border-color: var(--line); opacity: .75; cursor: not-allowed; }
 .port.selected { border-color: var(--green-line); background: var(--green-bg); }
 .port input { accent-color: var(--green); }
 .port b { display: block; font-weight: 600; }

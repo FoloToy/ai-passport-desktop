@@ -20,7 +20,7 @@ go run github.com/tc-hib/go-winres@v0.3.3 simply --icon assets/icon.png --manife
   --product-version X.Y.Z.0 --file-version X.Y.Z.0 --original-filename AI Passport.exe --arch amd64,arm64,386
 ```
 
-然后 `go vet ./... && go test -race ./...`，提交 `chore: release X.Y.Z` 并推到 `main`。
+然后 `node --test frontend/test/*.test.mjs frontend/passport-ble/test/*.mjs` 和 `go vet ./... && go test -race ./...`，提交 `chore: release X.Y.Z` 并推到 `main`。
 
 ## 2. 打包
 
@@ -33,6 +33,8 @@ go run github.com/tc-hib/go-winres@v0.3.3 simply --icon assets/icon.png --manife
 | Windows 10/11 x64 | Windows 10/11 机器 | `powershell -ExecutionPolicy Bypass -File scripts\build-on-windows.ps1` | `dist\windows\…-Windows-x64-Setup.exe` 和 `…-Windows-x64.zip` |
 
 每个产物旁边都有 `.sha256` 文件，一起上传。
+
+也可手动运行 `.github/workflows/macos.yml`：同一 SHA 在 macOS、Windows 2022、Linux 原生 amd64/arm64 runner 上执行上述脚本，上传带校验和的构建产物，审核后再发布。
 
 ### 在远程 Windows 机器上打 Windows 10+ 版
 

@@ -8,12 +8,17 @@ on:
 
 jobs:
   test:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Frontend regression tests
+        run: node --test frontend/test/*.test.mjs frontend/passport-ble/test/*.mjs
       - name: Go tests
         run: go test -race ./...
       - name: Windows cross-compile
@@ -22,7 +27,7 @@ jobs:
   package:
     needs: test
     # One Apple Silicon runner builds the arm64, x86_64 and universal DMGs.
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -35,4 +40,50 @@ jobs:
           name: dmg
           path: |
             dist/*.dmg
+            dist/*.sha256
+
+  windows:
+    needs: test
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+      - name: Windows vet
+        run: go vet ./...
+      - name: Package and self-test
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/windows/*.exe
+            dist/windows/*.zip
+            dist/windows/*.sha256
+
+  linux:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package and clean-install self-test
+        env:
+          LINUX_ARCHES: ${{ matrix.arch }}
+        run: scripts/package-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
             dist/*.sha256

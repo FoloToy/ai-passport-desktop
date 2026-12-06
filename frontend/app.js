@@ -49,6 +49,7 @@ const I18N = {
     r_waited: (s, max) => `已等待 ${s} 秒（最多 ${max} 秒）`,
     err_port_permission: '没有权限打开设备的串口。Linux 上请安装 .deb 安装包（会自动设置设备权限），然后重新插拔设备；也可以运行 sudo usermod -aG dialout $USER，注销后重新登录。',
     err_no_device: '没有找到设备：所选的串口已经不在了。请插好设备，点"刷新"后重新选择。',
+    port_conflict: '端口冲突', port_conflict_help: '多个设备报告了同一个串口。请只连接要刷入的 AI Passport，重新插拔后点击刷新；若仍冲突，请在 Windows 设备管理器中核对端口编号。', err_port_conflict: '串口对应多个设备，已停止刷入。请排除端口冲突后刷新重试。',
     port_recommended: 'AI Passport', refresh: '刷新', start_flash: '开始刷入', cancel: '取消',
     flash_warn: '刷入过程中请勿拔出设备或关闭本程序。',
     stage_checking: '正在校验固件', stage_connecting: '正在连接设备', stage_writing: '正在写入固件',
@@ -149,6 +150,7 @@ const I18N = {
     r_waited: (s, max) => `Waited ${s} s (up to ${max} s)`,
     err_port_permission: 'You don’t have permission to open the device’s serial port. On Linux, install the .deb package (it sets up device access), then replug the device. Or run sudo usermod -aG dialout $USER, then log out and back in.',
     err_no_device: 'Device not found: the selected port is gone. Plug in the device, click Refresh and choose it again.',
+    port_conflict: 'Port conflict', port_conflict_help: 'Multiple devices report the same serial port. Connect only the AI Passport you intend to install to, unplug and reconnect it, then refresh. If the conflict remains, check the port numbers in Windows Device Manager.', err_port_conflict: 'Installation stopped because multiple devices share this port. Resolve the conflict and refresh before trying again.',
     port_recommended: 'AI Passport', refresh: 'Refresh', start_flash: 'Install', cancel: 'Cancel',
     flash_warn: 'Do not unplug the device or quit the app while installing.',
     stage_checking: 'Checking firmware', stage_connecting: 'Connecting to the device', stage_writing: 'Writing firmware',
@@ -770,14 +772,15 @@ function flashBody() {
     let list;
     if (ports === null) list = `<div class="searching"><span class="spinner"></span>${t('searching')}</div>`;
     else if (!ports.length) list = `<div class="searching">${t('no_ports')}</div>`;
-    else list = (ports.some(pt => pt.recommended) ? '' : `<div class="notice">${t('no_passport')}</div>`) + ports.map(pt => `<label class="port ${S.flash.port === pt.path ? 'selected' : ''}"><input type="radio" name="port" value="${esc(pt.path)}" ${S.flash.port === pt.path ? 'checked' : ''} data-action="pick-port"><span><b>${esc(pt.recommended ? t('port_recommended') : pt.label)}</b><small>${esc(pt.path)} · ${pt.vid.toString(16).padStart(4, '0')}:${pt.pid.toString(16).padStart(4, '0')}</small></span>${pt.recommended ? `<span class="chip">ESP32-C3</span>` : '<span></span>'}</label>`).join('');
-    const ready = S.flash.port && S.flash.agree && (mode !== 'file' || S.flash.path || !S.server.native);
+    else list = (ports.some(pt => pt.recommended || pt.conflict) ? '' : `<div class="notice">${t('no_passport')}</div>`) + ports.map(pt => `<label class="port ${!pt.conflict && S.flash.port === pt.path ? 'selected' : ''} ${pt.conflict ? 'conflict' : ''}"><input type="radio" name="port" value="${esc(pt.path)}" ${!pt.conflict && S.flash.port === pt.path ? 'checked' : ''} ${pt.conflict ? 'disabled' : ''} data-action="pick-port"><span><b>${esc(pt.conflict ? t('port_conflict') : pt.recommended ? t('port_recommended') : pt.label)}</b><small>${esc(pt.path)} · ${pt.vid.toString(16).padStart(4, '0')}:${pt.pid.toString(16).padStart(4, '0')}</small></span>${pt.recommended ? `<span class="chip">ESP32-C3</span>` : '<span></span>'}</label>`).join('');
+    const ready = ports && ports.some(pt => pt.path === S.flash.port && !pt.conflict) && S.flash.agree && (mode !== 'file' || S.flash.path || !S.server.native);
     const installer = p && p.slug === S.server.installer ? `<div class="notice">${t('installer_warn')}</div>` : '';
     return `<div class="steps"><span class="on"></span><span></span><span></span></div>
       ${mode === 'play' ? `<p class="m-title"><b>${title}</b></p>` : flashTargetHead()}
       ${installer}
       <p class="m-sub">${t('step_connect')}</p>
       <div class="ports">${list}</div>
+      ${ports && ports.some(pt => pt.conflict) ? `<div class="notice" role="alert">${t('port_conflict_help')}</div>` : ''}
       <label class="check mt10"><input type="checkbox" data-action="flash-agree" ${S.flash.agree ? 'checked' : ''}> ${t(mode === 'backup' ? 'flash_agree_backup' : 'flash_agree')}</label>
       <div class="notice">${t('flash_warn')}</div>
       <div class="modal-foot inline"><button class="btn ghost" data-action="scan-ports">${t('refresh')}</button><button class="btn" data-action="close-modal">${t('cancel')}</button><button class="btn primary" data-action="start-flash" ${ready ? '' : 'disabled'}>${t('start_flash')}</button></div>`;
@@ -932,9 +935,10 @@ async function scanPorts() {
   try {
     const ports = await api('ports');
     S.flash.ports = ports;
-    if (!ports.some(p => p.path === S.flash.port)) {
-      const rec = ports.find(p => p.recommended);
-      S.flash.port = rec ? rec.path : ports.length === 1 ? ports[0].path : '';
+    if (!ports.some(p => p.path === S.flash.port && !p.conflict)) {
+      const selectable = ports.filter(p => !p.conflict);
+      const rec = selectable.find(p => p.recommended);
+      S.flash.port = rec ? rec.path : selectable.length === 1 ? selectable[0].path : '';
     }
   } catch (e) {
     S.flash.ports = [];

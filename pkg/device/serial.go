@@ -76,6 +76,50 @@ func espressif(all []Candidate) []Candidate {
 	return out
 }
 
+// portKey folds only Windows COM names; Unix paths remain case sensitive.
+func portKey(path string) string {
+	upper := strings.ToUpper(path)
+	if strings.HasPrefix(upper, "COM") && len(upper) > 3 {
+		if _, err := strconv.ParseUint(upper[3:], 10, 32); err == nil {
+			return upper
+		}
+	}
+	return path
+}
+
+// candidatePorts returns one row per openable path. Never choose a preferred USB
+// identity when Windows reports conflicting devices for the same COM number.
+func candidatePorts(found []Candidate) []Port {
+	ports := []Port{}
+	byPath := map[string]int{}
+	for _, c := range found {
+		if c.Device == "" || (c.VID == 0 && c.PID == 0) {
+			continue
+		}
+		key := portKey(c.Device)
+		if i, ok := byPath[key]; ok {
+			p := &ports[i]
+			if p.VID != c.VID || p.PID != c.PID || (p.Serial != "" && c.SerialNumber != "" && !strings.EqualFold(p.Serial, c.SerialNumber)) {
+				p.Conflict = true
+				p.Recommended = false
+				p.Label = p.Path
+			}
+			if p.Serial == "" {
+				p.Serial = c.SerialNumber
+			}
+			continue
+		}
+		label := c.Description
+		if label == "" {
+			label = c.Device
+		}
+		byPath[key] = len(ports)
+		ports = append(ports, Port{Path: key, VID: c.VID, PID: c.PID, Serial: c.SerialNumber, Label: label, Recommended: c.VID == EspressifVID})
+	}
+	sortPorts(ports)
+	return ports
+}
+
 func sortPorts(ports []Port) {
 	sort.SliceStable(ports, func(i, j int) bool {
 		if ports[i].Recommended != ports[j].Recommended {

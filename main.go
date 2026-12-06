@@ -25,7 +25,7 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/syncer"
 )
 
-var version = "0.9.0-dev"
+var version = "0.9.1-dev"
 
 const appTitle = settings.AppName
 

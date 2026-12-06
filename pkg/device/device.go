@@ -23,6 +23,7 @@ type Port struct {
 	Serial      string `json:"serial"`
 	Label       string `json:"label"`
 	Recommended bool   `json:"recommended"`
+	Conflict    bool   `json:"conflict,omitempty"` // Multiple USB identities claim the same port.
 }
 
 type Request struct {
@@ -133,25 +134,13 @@ func (r Runner) Ports(ctx context.Context) ([]Port, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing serial ports failed: %w", err)
 	}
-	ports := []Port{}
-	for _, c := range found {
-		if c.VID == 0 && c.PID == 0 {
-			continue
-		}
-		label := c.Description
-		if label == "" {
-			label = c.Device
-		}
-		ports = append(ports, Port{Path: c.Device, VID: c.VID, PID: c.PID, Serial: c.SerialNumber, Label: label, Recommended: c.VID == EspressifVID})
-	}
-	sortPorts(ports)
-	return ports, nil
+	return candidatePorts(found), nil
 }
 
 // Flash installs one play image at 0x0.
 func (r Runner) Flash(ctx context.Context, req Request, on func(Event)) error {
-	if !r.portPresent(req.Port) {
-		return coded("no_device", "No device on %s. Plug in the AI Passport, refresh the list and choose it again.", req.Port)
+	if err := r.checkPort(req.Port); err != nil {
+		return err
 	}
 	return guard(func() error { return flashImage(ctx, r.connector(), req, on) })
 }
@@ -223,20 +212,27 @@ func percent(on func(Event)) func(done, total int) {
 	}
 }
 
-// portPresent reports whether path is still a serial port. Unknown (listing failed or a
-// Windows port that does not enumerate) counts as present so the connect can decide.
-func (r Runner) portPresent(path string) bool {
+// checkPort rechecks the selected path immediately before connecting. Preserve the
+// existing Windows recovery fallback, but never open a known ambiguous port.
+func (r Runner) checkPort(path string) error {
 	if path == "" {
-		return false
+		return coded("no_device", "No port selected")
 	}
 	found, err := r.lister()()
 	if err != nil {
-		return true
+		// Preserve existing connect-time handling if enumeration is unavailable.
+		return nil
 	}
-	for _, c := range found {
-		if strings.EqualFold(c.Device, path) {
-			return true
+	for _, p := range candidatePorts(found) {
+		if portKey(p.Path) == portKey(path) {
+			if p.Conflict {
+				return coded("port_conflict", "Multiple USB identities use %s; reconnect the intended device and refresh", p.Path)
+			}
+			return nil
 		}
 	}
-	return runtime.GOOS == "windows" && len(problemPortHints()) > 0
+	if runtime.GOOS == "windows" && len(problemPortHints()) > 0 {
+		return nil
+	}
+	return coded("no_device", "No device on %s. Plug in the AI Passport, refresh the list and choose it again.", path)
 }
