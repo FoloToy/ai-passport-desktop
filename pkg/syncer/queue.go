@@ -202,15 +202,18 @@ func (m *Manager) FetchOne(root, slug string) error {
 	if !library.ValidSlug(slug) || root == "" {
 		return errors.New("invalid play")
 	}
+	var p remotePlay
 	mf := readMeta(lib, slug)
-	if mf == nil {
+	if mf != nil {
+		if err := json.Unmarshal(mf.Remote, &p); err != nil {
+			return err
+		}
+		p.raw = mf.Remote
+	} else if cached := m.onlinePlay(slug); cached != nil {
+		p = *cached
+	} else {
 		return errors.New("play not found")
 	}
-	var p remotePlay
-	if err := json.Unmarshal(mf.Remote, &p); err != nil {
-		return err
-	}
-	p.raw = mf.Remote
 	if !hasFirmware(&p) {
 		return ErrNoFirmware
 	}

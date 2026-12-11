@@ -53,11 +53,14 @@ type Core struct {
 	// StateDir is the private app folder; the factory firmware is unpacked under it.
 	StateDir string
 
-	mu       sync.Mutex
-	catalog  []byte
-	index    *library.Index
-	indexDir string
-	onIndex  []func()
+	mu            sync.Mutex
+	catalog       []byte
+	index         *library.Index
+	indexDir      string
+	onlineCatalog []byte
+	onlineIndex   *library.Index
+	onlineOrigin  string
+	onIndex       []func()
 }
 
 // New wires the managers together. stateDir is the private settings folder.
@@ -77,12 +80,29 @@ func (c *Core) OnIndexChange(f func()) {
 
 func (c *Core) Library() library.Library { return library.Library{Root: c.Settings.Get().LibraryDir} }
 
-// Invalidate drops the cached index after a sync or library move.
+// EffectiveLibraryDir returns the configured library directory, falling back to
+// the platform default so online-mode firmware caching and 1-click offline sync work out of the box.
+func (c *Core) EffectiveLibraryDir() string {
+	if dir := strings.TrimSpace(c.Settings.Get().LibraryDir); dir != "" {
+		return dir
+	}
+	return settings.DefaultLibraryDir()
+}
+
+func (c *Core) EffectiveLibrary() library.Library {
+	return library.Library{Root: c.EffectiveLibraryDir()}
+}
+
+// Invalidate drops cached offline and online indexes after a sync, origin switch, or library move.
 func (c *Core) Invalidate() {
 	c.mu.Lock()
 	c.catalog, c.index, c.indexDir = nil, nil, ""
+	c.onlineCatalog, c.onlineIndex, c.onlineOrigin = nil, nil, ""
 	hooks := append([]func(){}, c.onIndex...)
 	c.mu.Unlock()
+	if c.Sync != nil {
+		c.Sync.ClearOnlineCache()
+	}
 	for _, f := range hooks {
 		f()
 	}
@@ -109,6 +129,49 @@ func (c *Core) Index() (*library.Index, []byte, error) {
 		return nil, nil, err
 	}
 	c.index, c.catalog, c.indexDir = idx, b, lib.Root
+	return idx, b, nil
+}
+
+// Catalog returns the local offline index if present (unless forceRefresh is true),
+// otherwise fetches and caches the live online catalog from the community API
+// (browser-like online mode with zero upfront disk downloads).
+func (c *Core) Catalog(ctx context.Context, forceRefresh bool) (*library.Index, []byte, error) {
+	if !forceRefresh {
+		if idx, b, err := c.Index(); err == nil {
+			return idx, b, nil
+		}
+	}
+	origin := syncer.DefaultOrigin
+	if c.Sync != nil && c.Sync.Client != nil && c.Sync.Client.Origin != "" {
+		origin = c.Sync.Client.Origin
+	}
+	if !forceRefresh {
+		c.mu.Lock()
+		if c.onlineIndex != nil && c.onlineOrigin == origin {
+			idx, b := c.onlineIndex, c.onlineCatalog
+			c.mu.Unlock()
+			return idx, b, nil
+		}
+		c.mu.Unlock()
+	}
+	if c.Sync == nil {
+		return nil, nil, os.ErrNotExist
+	}
+	idx, err := c.Sync.FetchOnlineIndex(ctx, c.EffectiveLibrary())
+	if err != nil {
+		// If online refresh fails but an offline index exists, fall back to offline.
+		if offIdx, offBytes, offErr := c.Index(); offErr == nil {
+			return offIdx, offBytes, nil
+		}
+		return nil, nil, err
+	}
+	b, err := json.Marshal(idx)
+	if err != nil {
+		return nil, nil, err
+	}
+	c.mu.Lock()
+	c.onlineIndex, c.onlineCatalog, c.onlineOrigin = idx, b, origin
+	c.mu.Unlock()
 	return idx, b, nil
 }
 
@@ -160,26 +223,43 @@ func (c *Core) LibraryInfo() LibraryInfo {
 	return info
 }
 
-// StartSync downloads or updates the whole library.
+// StartSync downloads or updates the offline library (cover images only by default).
 func (c *Core) StartSync() error {
 	if c.Flash.Active() {
 		return fail("busy", errors.New("flashing in progress"))
 	}
-	dir := c.Settings.Get().LibraryDir
+	dir := strings.TrimSpace(c.Settings.Get().LibraryDir)
 	if dir == "" {
-		return fail("no_library", errors.New("choose a library folder first"))
+		dir = settings.DefaultLibraryDir()
+		if dir == "" {
+			return fail("no_library", errors.New("choose a library folder first"))
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fail("path", err)
+		}
+		if _, err := c.Settings.Update(func(s *settings.Settings) { s.LibraryDir = dir }); err != nil {
+			return fail("other", err)
+		}
 	}
-	// Updating never bulk-downloads firmware; see StartBatch for the hidden booth feature.
+	// Offline sync downloads cover images only by default; firmware downloads on demand.
 	c.Sync.SetPrefetchFirmware(false)
+	c.Sync.SetIncludeGallery(false)
 	if err := c.Sync.Start(dir); err != nil {
 		return fail(err.Error(), err)
 	}
 	return nil
 }
 
-// FetchFirmware downloads one play's firmware on demand.
+// FetchFirmware downloads one play's firmware on demand (works in both online and offline mode).
 func (c *Core) FetchFirmware(slug string) error {
-	if err := c.Sync.FetchOne(c.Settings.Get().LibraryDir, slug); err != nil {
+	dir := c.EffectiveLibraryDir()
+	if dir == "" {
+		return fail("no_library", errors.New("choose a library folder first"))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fail("path", err)
+	}
+	if err := c.Sync.FetchOne(dir, slug); err != nil {
 		if errors.Is(err, syncer.ErrNoFirmware) {
 			return fail("no_firmware", err)
 		}
@@ -237,18 +317,26 @@ func dirExists(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-// Play finds a play in the index by slug.
+// Play finds a play by slug in either the offline index or the cached online catalog.
 func (c *Core) Play(slug string) (*library.Play, error) {
 	if !library.ValidSlug(slug) {
 		return nil, errors.New("invalid play")
 	}
-	idx, _, err := c.Index()
-	if err != nil {
-		return nil, err
+	if idx, _, err := c.Index(); err == nil {
+		for i := range idx.Plays {
+			if idx.Plays[i].Slug == slug {
+				return &idx.Plays[i], nil
+			}
+		}
 	}
-	for i := range idx.Plays {
-		if idx.Plays[i].Slug == slug {
-			return &idx.Plays[i], nil
+	c.mu.Lock()
+	online := c.onlineIndex
+	c.mu.Unlock()
+	if online != nil {
+		for i := range online.Plays {
+			if online.Plays[i].Slug == slug {
+				return &online.Plays[i], nil
+			}
 		}
 	}
 	return nil, errors.New("play not found")
@@ -256,7 +344,7 @@ func (c *Core) Play(slug string) (*library.Play, error) {
 
 // FirmwareReady reports whether the play's firmware has been downloaded and checked.
 func (c *Core) FirmwareReady(slug string) bool {
-	_, _, ok := syncer.LocalFirmware(c.Library(), slug)
+	_, _, ok := syncer.LocalFirmware(c.EffectiveLibrary(), slug)
 	return ok
 }
 
@@ -268,14 +356,15 @@ func (c *Core) StartFlash(slug, port string) error {
 	if _, err := c.Play(slug); err != nil {
 		return fail("not_found", err)
 	}
-	sha, size, ok := syncer.LocalFirmware(c.Library(), slug)
+	lib := c.EffectiveLibrary()
+	sha, size, ok := syncer.LocalFirmware(lib, slug)
 	if !ok {
 		return fail("not_ready", errors.New("firmware not downloaded"))
 	}
 	if port == "" {
 		return fail("port", errors.New("choose a serial port"))
 	}
-	job := flasher.Job{Slug: slug, Port: port, Image: c.Library().FirmwarePath(slug), SHA256: sha, Size: size, Baud: 460800,
+	job := flasher.Job{Slug: slug, Port: port, Image: lib.FirmwarePath(slug), SHA256: sha, Size: size, Baud: 460800,
 		BackupDir: c.Settings.Get().Backups()}
 	if err := c.Flash.Start(job); err != nil {
 		return fail("busy", err)

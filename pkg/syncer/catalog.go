@@ -31,8 +31,17 @@ func extOf(ref string) string {
 	return ".webp"
 }
 
-func wantedAssets(p *remotePlay) map[string]string {
+func wantedAssets(p *remotePlay, includeGallery bool) map[string]string {
 	want := map[string]string{}
+	if !includeGallery {
+		// Default offline sync downloads only a single cover/thumbnail image per play.
+		if p.Thumbnail != "" {
+			want["thumb"+extOf(p.Thumbnail)] = p.Thumbnail
+		} else if p.Image != "" {
+			want["cover"+extOf(p.Image)] = p.Image
+		}
+		return want
+	}
 	if p.Image != "" {
 		want["cover"+extOf(p.Image)] = p.Image
 	}
@@ -58,7 +67,7 @@ func (m *Manager) syncCatalog(ctx context.Context, lib library.Library, p *remot
 	if prev != nil && prev.Local.Assets != nil {
 		have = prev.Local.Assets
 	}
-	want := wantedAssets(p)
+	want := wantedAssets(p, m.includeGallery.Load())
 	got := map[string]string{}
 	for name, ref := range want {
 		if ctx.Err() != nil {
@@ -79,8 +88,10 @@ func (m *Manager) syncCatalog(ctx context.Context, lib library.Library, p *remot
 		}
 	}
 	avatar := ""
-	if a := p.AuthorProfile; a != nil && a.AvatarURL != "" {
-		avatar = m.ensureAvatar(ctx, lib, a.AvatarURL)
+	if m.includeGallery.Load() {
+		if a := p.AuthorProfile; a != nil && a.AvatarURL != "" {
+			avatar = m.ensureAvatar(ctx, lib, a.AvatarURL)
+		}
 	}
 	_ = m.updateMeta(lib, p.Slug, p.raw, func(l *localState) {
 		l.Assets = got
@@ -171,7 +182,26 @@ func (m *Manager) download(ctx context.Context, lib library.Library, ref, dest s
 	})
 }
 
-func normalize(p *remotePlay, local localState, slugDir string) library.Play {
+func resolveRemoteURL(origin, ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
+	}
+	if strings.HasPrefix(ref, "https://") || strings.HasPrefix(ref, "http://") {
+		return ref
+	}
+	base, err := url.Parse(origin)
+	if err != nil || base.Host == "" {
+		return ""
+	}
+	u, err := base.Parse(ref)
+	if err != nil || u.Host != base.Host || u.Scheme != base.Scheme {
+		return ""
+	}
+	return u.String()
+}
+
+func normalize(p *remotePlay, local localState, slugDir, origin string) library.Play {
 	out := library.Play{
 		ID: p.ID, Slug: p.Slug, Source: p.Source, RevisionID: p.RevisionID,
 		Title: p.Title, Description: p.Description, Instructions: p.Instructions, Changelog: p.Changelog,
@@ -193,6 +223,9 @@ func normalize(p *remotePlay, local localState, slugDir string) library.Play {
 		if out.Author.Name == "" {
 			out.Author.Name = a.Name
 		}
+		if out.Author.Avatar == "" && a.AvatarURL != "" && origin != "" {
+			out.Author.Avatar = resolveRemoteURL(origin, a.AvatarURL)
+		}
 	}
 	base := "plays/" + p.Slug + "/"
 	var gallery []string
@@ -210,7 +243,24 @@ func normalize(p *remotePlay, local localState, slugDir string) library.Play {
 	for _, g := range gallery {
 		out.Gallery = append(out.Gallery, base+g)
 	}
-	if local.SHA256 != "" && fileSize(filepath.Join(slugDir, "firmware.bin")) == local.FirmwareSize {
+	// Fall back to remote HTTPS URLs for any assets not downloaded locally
+	// (online browsing mode and cover-only offline downloads).
+	if origin != "" {
+		if out.Thumb == "" && p.Thumbnail != "" {
+			out.Thumb = resolveRemoteURL(origin, p.Thumbnail)
+		}
+		if out.Cover == "" && p.Image != "" {
+			out.Cover = resolveRemoteURL(origin, p.Image)
+		}
+		if len(out.Gallery) == 0 && len(p.Images) > 0 {
+			for _, g := range p.Images {
+				if u := resolveRemoteURL(origin, g); u != "" {
+					out.Gallery = append(out.Gallery, u)
+				}
+			}
+		}
+	}
+	if slugDir != "" && local.SHA256 != "" && fileSize(filepath.Join(slugDir, "firmware.bin")) == local.FirmwareSize {
 		out.Ready = true
 		out.Firmware = library.Firmware{Size: local.FirmwareSize, SHA256: local.SHA256, Format: firmware.Format}
 	} else if p.Firmware != nil {
@@ -241,7 +291,7 @@ func buildIndex(lib library.Library, plays []*remotePlay, locals map[string]loca
 	counts := map[string]int{}
 	for _, p := range plays {
 		listed[p.Slug] = true
-		play := normalize(p, locals[p.Slug], lib.PlayDir(p.Slug))
+		play := normalize(p, locals[p.Slug], lib.PlayDir(p.Slug), origin)
 		counts[play.Category]++
 		idx.Plays = append(idx.Plays, play)
 	}
@@ -259,7 +309,7 @@ func buildIndex(lib library.Library, plays []*remotePlay, locals map[string]loca
 		if json.Unmarshal(mf.Remote, &p) != nil || p.Slug != e.Name() {
 			continue
 		}
-		play := normalize(&p, mf.Local, lib.PlayDir(p.Slug))
+		play := normalize(&p, mf.Local, lib.PlayDir(p.Slug), origin)
 		play.Removed = true
 		play.Downloadable = false
 		idx.Plays = append(idx.Plays, play)

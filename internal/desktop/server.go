@@ -141,9 +141,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		case "/api/state":
 			reply(w, 200, s.state())
 		case "/api/catalog":
-			_, b, err := s.Index()
+			refresh := r.URL.Query().Get("refresh") == "1"
+			_, b, err := s.Catalog(r.Context(), refresh)
 			if err != nil {
-				reply(w, 404, apiError{Code: "no_index", Message: "library has no index"})
+				reply(w, http.StatusBadGateway, apiError{Code: "network", Message: err.Error()})
 				return
 			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
