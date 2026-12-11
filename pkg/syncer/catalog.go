@@ -175,7 +175,8 @@ func normalize(p *remotePlay, local localState, slugDir string) library.Play {
 	out := library.Play{
 		ID: p.ID, Slug: p.Slug, Source: p.Source, RevisionID: p.RevisionID,
 		Title: p.Title, Description: p.Description, Instructions: p.Instructions, Changelog: p.Changelog,
-		Category: p.category(), Tags: p.Tags, MustPlay: p.MustPlay, MultiDevice: p.MultiDevice,
+		Category: p.category(), Tags: p.Tags, SupportedDevices: p.SupportedDevices, MotionOnly: p.MotionOnly,
+		MustPlay: p.MustPlay, MultiDevice: p.MultiDevice,
 		ChildFriendly: p.ChildFriendly, Official: p.IsOfficial,
 		Author:      library.Author{Name: p.Author, Avatar: local.Avatar},
 		PublishedAt: p.PublishedAt, Downloads: p.Downloads, Hearts: p.Hearts, Favorites: p.Favorites,
@@ -226,7 +227,10 @@ func galleryIndex(name string) int {
 }
 
 func buildIndex(lib library.Library, plays []*remotePlay, locals map[string]localState, first *listResponse, topics []library.Topic, recs []int, complete bool, origin string) (*library.Index, int) {
-	idx := &library.Index{Origin: origin, SyncedAt: time.Now().UTC(), Complete: complete, Taxonomy: first.Taxonomy, Topics: topics, Recommendations: recs}
+	idx := &library.Index{
+		Origin: origin, SyncedAt: time.Now().UTC(), Complete: complete,
+		Taxonomy: first.Taxonomy, DeviceCounts: first.DeviceCounts, Topics: topics, Recommendations: recs,
+	}
 	if idx.Recommendations == nil {
 		idx.Recommendations = []int{}
 	}

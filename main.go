@@ -25,7 +25,7 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/syncer"
 )
 
-var version = "0.9.1-dev"
+var version = "0.10.0-dev"
 
 const appTitle = settings.AppName
 
@@ -34,7 +34,7 @@ func main() {
 	address := flag.String("listen", "127.0.0.1:0", "Loopback listener for -headless")
 	selfTest := flag.Bool("self-test", false, "Check the bundled flasher stub and factory firmware, print JSON and exit")
 	stateDir := flag.String("state-dir", "", "Override the private settings directory")
-	origin := flag.String("origin", syncer.DefaultOrigin, "Community site origin")
+	originFlag := flag.String("origin", "", "Community site origin")
 	flag.Parse()
 	if *selfTest {
 		runSelfTest()
@@ -61,13 +61,22 @@ func main() {
 		log.Print("library: ", err)
 	}
 
+	activeOrigin := *originFlag
+	if activeOrigin == "" {
+		activeOrigin = store.Get().EffectiveOrigin()
+	}
+
 	runner := device.Runner{}
-	sync := syncer.New(syncer.NewClient(*origin, version))
+	sync := syncer.New(syncer.NewClient(activeOrigin, version))
 	flash := flasher.New(runner)
 	server := desktop.New(version, store, sync, flash, runner)
 	server.Reveal = reveal
 	server.StateDir = dir
-	if acct, err := account.New(*origin, "AIPassportPlays/"+version+" (desktop)", dir); err == nil {
+	acctDir := dir
+	if activeOrigin == settings.OriginGlobal {
+		acctDir = dir + string(os.PathSeparator) + "global"
+	}
+	if acct, err := account.New(activeOrigin, "AIPassportPlays/"+version+" (desktop)", acctDir); err == nil {
 		server.Account = acct
 	} else {
 		log.Print("account: ", err)

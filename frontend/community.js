@@ -5,7 +5,7 @@
 
 Object.assign(I18N.zh, {
   nav_me: '我的', sign_in: '登录', sign_out: '退出登录', signed_in: '已登录', signed_out: '已退出登录', back: '返回',
-  login_title: '登录', login_hero1: '把创意，', login_hero2: '变成别人拿在手里的玩法。', login_same: '和网站 ai-passport.folotoy.cn 使用同一个账号。',
+  login_title: '登录', login_hero1: '把创意，', login_hero2: '变成别人拿在手里的玩法。', login_same: h => `和网站 ${h} 使用同一个账号。`,
   by_email: '邮箱登录', by_phone: '手机号登录', ch_phone: '手机号', ch_email: '邮箱', ph_phone: '请输入手机号',
   sms_code: '短信验证码', email_code: '邮箱验证码', ph_code: '6 位数字', send_code: '发送验证码', sending: '发送中…', code_sent: '验证码已发送',
   bad_phone: '请输入有效手机号，或包含国际区号的完整号码。', bad_email: '请输入有效的邮箱地址。', bad_code: '请输入 6 位验证码。',
@@ -21,14 +21,14 @@ Object.assign(I18N.zh, {
   me_title: '我的', me_loading: '正在读取账号…', me_signin_title: '登录玩法社区', me_signin_lead: '点赞、收藏、查看安装历史。与网站使用同一个账号。',
   followers: n => `关注者 ${n}`, me_profile: '编辑资料',
   me_messages: '消息', me_mine: '我的玩法', me_fav: '我的收藏', me_likes: '我的点赞', me_history: '安装历史',
-  me_account: '账户设置', me_account_sub: '手机号、邮箱、密码，在网站上修改', me_settings_sub: '玩法存储目录、备份目录、语言、关于',
+  me_account: '账户设置', me_account_sub: '手机号、邮箱、密码，在网站上修改', me_settings_sub: '玩法目录、备份目录、区域、语言、关于',
   terms_title: '用户服务协议', privacy_title: '用户隐私协议',
   me_empty: '这里还没有内容。', me_unavailable: '已下架', has_update: '有新版本', loading: '正在加载…',
   msg_read_all: '全部标为已读', msg_system: '系统消息', mine_note: '发布和管理玩法请使用网站创作中心。', creator_center: '创作中心',
 });
 Object.assign(I18N.en, {
   nav_me: 'Me', sign_in: 'Sign in', sign_out: 'Sign out', signed_in: 'Signed in', signed_out: 'Signed out', back: 'Back',
-  login_title: 'Sign in', login_hero1: 'Turn your ideas ', login_hero2: 'into plays people hold in their hands.', login_same: 'Same account as the website ai-passport.folotoy.cn.',
+  login_title: 'Sign in', login_hero1: 'Turn your ideas ', login_hero2: 'into plays people hold.', login_same: h => `Same account as ${h}.`,
   by_email: 'Email', by_phone: 'Mobile', ch_phone: 'Mobile number', ch_email: 'Email', ph_phone: 'Enter your mobile number',
   sms_code: 'SMS code', email_code: 'Email code', ph_code: '6 digits', send_code: 'Send code', sending: 'Sending…', code_sent: 'Code sent',
   bad_phone: 'Enter a valid mobile number, or the full number with its country code.', bad_email: 'Enter a valid email address.', bad_code: 'Enter the 6-digit code.',
@@ -44,7 +44,7 @@ Object.assign(I18N.en, {
   me_title: 'Me', me_loading: 'Loading your account…', me_signin_title: 'Sign in to the community', me_signin_lead: 'Like and save plays, and see your install history. Same account as the website.',
   followers: n => `${n} followers`, me_profile: 'Edit profile',
   me_messages: 'Messages', me_mine: 'My plays', me_fav: 'Saved', me_likes: 'Liked', me_history: 'Install history',
-  me_account: 'Account settings', me_account_sub: 'Change your mobile number, email or password on the website', me_settings_sub: 'Library folder, backup folder, language, about',
+  me_account: 'Account settings', me_account_sub: 'Manage phone, email or password on the website', me_settings_sub: 'Library, backups, region, language, about',
   terms_title: 'Terms of Service', privacy_title: 'Privacy Policy',
   me_empty: 'Nothing here yet.', me_unavailable: 'Removed', has_update: 'New version available', loading: 'Loading…',
   msg_read_all: 'Mark all as read', msg_system: 'System message', mine_note: 'To publish and manage plays, use the creator center on the website.', creator_center: 'Creator center',
@@ -187,8 +187,9 @@ function accountBody() {
     : field('email', 'email', 'name@example.com', 'autocomplete="email"');
   const f = d.form;
   const tl = lang === 'en' ? 'terms-en' : 'terms', pl = lang === 'en' ? 'privacy-en' : 'privacy';
+  const host = (S.server && S.server.origin ? S.server.origin : 'https://ai-passport.folotoy.cn').replace(/^https?:\/\//, '');
   return `<div class="login">
-    <h3 class="login-hero">${t('login_hero1')}<em>${t('login_hero2')}</em></h3><p class="hint">${t('login_same')}</p>
+    <h3 class="login-hero">${t('login_hero1')}<em>${t('login_hero2')}</em></h3><p class="hint">${esc(t('login_same', host))}</p>
     ${seg}
     <label class="lbl">${t(phone ? 'ch_phone' : 'ch_email')}</label>${target}
     <label class="lbl">${t(phone ? 'sms_code' : 'email_code')}</label>
@@ -464,14 +465,21 @@ function renderMe() {
   const row = (k, extra = '') => `<a class="list-row" href="#/me/${k}" ${u ? '' : 'data-action="login"'}><span>${t('me_' + k)}</span>${extra}<i>›</i></a>`;
   const lists = `<section class="panel list-card">${row('messages', C.unread ? `<span class="badge">${C.unread}</span>` : '')}${row('mine')}${row('fav')}${row('likes')}${row('history')}</section>`;
   const tl = lang === 'en' ? 'terms-en' : 'terms', pl = lang === 'en' ? 'privacy-en' : 'privacy';
+  const au = S.appUpdate;
+  const up = au && au.data;
+  const upRight = au && au.checking ? `<small>${t('app_update_checking')}</small>`
+    : up && up.available ? `<span class="pill-s green">v${esc(up.latestVersion)}</span>`
+    : au && au.checked ? `<small>${t('app_update_latest')}</small>`
+    : `<small>v${esc(S.server ? S.server.version : '')}</small>`;
   const settings = `<section class="panel list-card">
     ${u ? `<a class="list-row" href="#" data-action="open-site" data-target="account"><span>${t('me_account')}</span><small>${t('me_account_sub')}</small><i>↗</i></a>` : ''}
     <a class="list-row" href="#/settings"><span>${t('nav_settings')}</span><small>${t('me_settings_sub')}</small><i>›</i></a>
+    <button class="list-row" data-action="check-app-update"><span>${t('app_update_check')}</span>${upRight}<i>›</i></button>
     <a class="list-row" href="#" data-action="open-site" data-target="${tl}"><span>${t('terms_title')}</span><i>↗</i></a>
     <a class="list-row" href="#" data-action="open-site" data-target="${pl}"><span>${t('privacy_title')}</span><i>↗</i></a>
     ${u ? `<button class="list-row danger" data-action="sign-out"><span>${t('sign_out')}</span></button>` : ''}
   </section>`;
-  return `<div class="settings me"><h1>${t('me_title')}</h1>${account}${lists}${settings}</div>`;
+  return `<div class="settings me"><h1>${t('me_title')}</h1>${appUpdateBanner()}${account}${lists}${settings}</div>`;
 }
 
 async function loadUnread() {

@@ -51,8 +51,10 @@ type Play struct {
 	Instructions  Text     `json:"instructions"`
 	Changelog     Text     `json:"changelog"`
 	Category      string   `json:"category"`
-	Tags          []string `json:"tags"`
-	MustPlay      bool     `json:"mustPlay"`
+	Tags             []string `json:"tags"`
+	SupportedDevices []string `json:"supportedDevices,omitempty"`
+	MotionOnly       bool     `json:"motionOnly,omitempty"`
+	MustPlay         bool     `json:"mustPlay"`
 	MultiDevice   bool     `json:"multiDevice"`
 	ChildFriendly bool     `json:"childFriendly"`
 	Official      bool     `json:"official"`
@@ -95,22 +97,23 @@ type Index struct {
 	Origin          string     `json:"origin"`
 	SyncedAt        time.Time  `json:"syncedAt"`
 	Complete        bool       `json:"complete"`
-	Taxonomy        string     `json:"taxonomy,omitempty"`
-	Categories      []Category `json:"categories"`
-	Topics          []Topic    `json:"topics"`
+	Taxonomy        string         `json:"taxonomy,omitempty"`
+	Categories      []Category     `json:"categories"`
+	DeviceCounts    map[string]int `json:"deviceCounts,omitempty"`
+	Topics          []Topic        `json:"topics"`
 	Recommendations []int      `json:"recommendations"`
 	Plays           []Play     `json:"plays"`
 }
 
 // Categories mirrors the sidebar of the community site. The API returns keys and counts only.
 var Categories = []Category{
-	{Key: "games", Icon: "✦", Name: Text{"游戏与互动", "Games & Interaction"}},
-	{Key: "productivity", Icon: "ϟ", Name: Text{"效率与工具", "Productivity & Tools"}},
-	{Key: "information", Icon: "▤", Name: Text{"信息与展示", "Information & Display"}},
-	{Key: "learning", Icon: "◇", Name: Text{"学习与创作", "Learning & Creation"}},
+	{Key: "games", Icon: "✦", Name: Text{"游戏与互动", "Games"}},
+	{Key: "productivity", Icon: "ϟ", Name: Text{"效率与工具", "Productivity"}},
+	{Key: "information", Icon: "▤", Name: Text{"信息与展示", "Info & Displays"}},
+	{Key: "learning", Icon: "◇", Name: Text{"学习与创作", "Learn & Create"}},
 	{Key: "media", Icon: "♪", Name: Text{"音乐与影像", "Music & Visuals"}},
 	{Key: "social", Icon: "◉", Name: Text{"活动与社交", "Events & Social"}},
-	{Key: "developer", Icon: "⌘", Name: Text{"开发者实验", "Developer Experiments"}},
+	{Key: "developer", Icon: "⌘", Name: Text{"开发者实验", "Experiments"}},
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)

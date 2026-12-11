@@ -175,6 +175,10 @@ func TestFirmwareBackupStartsReadOnlyJob(t *testing.T) {
 	if st := s.Flash.Snapshot(); st.Kind != "backup" {
 		t.Fatalf("unexpected kind %q", st.Kind)
 	}
+	deadline := time.Now().Add(3 * time.Second)
+	for s.Flash.Active() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestCommunityForwardsOnlyAllowedRequests(t *testing.T) {
@@ -208,5 +212,23 @@ func TestCommunityForwardsOnlyAllowedRequests(t *testing.T) {
 	}
 	if w := do(s, "POST", "/api/community", "wrong", `{"method":"GET","path":"/api/me"}`); w.Code != http.StatusForbidden {
 		t.Fatal("the local token is still required")
+	}
+}
+
+func TestRegionSwitchAndCSP(t *testing.T) {
+	s, _ := newServer(t)
+	s.StateDir = t.TempDir()
+	w := do(s, "GET", "/", "", "")
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "https://ai-passport.folotoy.cn") || !strings.Contains(csp, "https://ai-passport.folotoy.com") {
+		t.Fatalf("CSP missing CN/Global origins: %s", csp)
+	}
+	w = do(s, "POST", "/api/settings", s.Token, `{"origin":"https://ai-passport.folotoy.com"}`)
+	if w.Code != 200 || s.Settings.Get().EffectiveOrigin() != settings.OriginGlobal || s.Sync.Client.Origin != settings.OriginGlobal {
+		t.Fatalf("switch to global failed: %d %s", w.Code, w.Body)
+	}
+	w = do(s, "POST", "/api/settings", s.Token, `{"origin":"https://evil.example"}`)
+	if w.Code == 200 {
+		t.Fatal("disallowed origin must be rejected")
 	}
 }

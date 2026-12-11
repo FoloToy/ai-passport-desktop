@@ -283,9 +283,16 @@ func (c *Core) StartFlash(slug, port string) error {
 	return nil
 }
 
-// StartRestore restores the bundled factory firmware. The flow never writes the
-// cardid identity area; see pkg/device and pkg/factory.
+// StartRestore restores the official default firmware (auto-detecting edition online,
+// with the bundled Standard CN firmware as offline fallback).
 func (c *Core) StartRestore(fullBackup bool) error {
+	return c.StartRestoreVariant(fullBackup, "")
+}
+
+// StartRestoreVariant restores the official default firmware for variant ("" or "auto"
+// auto-detects edition via /api/devices/landing). The flow never writes an intact
+// cardid identity area; see pkg/device and pkg/factory.
+func (c *Core) StartRestoreVariant(fullBackup bool, variant string) error {
 	if c.StateDir == "" {
 		return fail("firmware", errors.New("no folder for the factory firmware"))
 	}
@@ -293,7 +300,18 @@ func (c *Core) StartRestore(fullBackup bool) error {
 	if err != nil {
 		return fail("firmware", err)
 	}
-	job := flasher.RestoreJob{FirmwareDir: fw, BackupDir: c.Settings.Get().Backups(), FullBackup: fullBackup}
+	origin := syncer.DefaultOrigin
+	if c.Sync != nil && c.Sync.Client != nil && c.Sync.Client.Origin != "" {
+		origin = c.Sync.Client.Origin
+	}
+	job := flasher.RestoreJob{
+		FirmwareDir:  fw,
+		OnlineOrigin: origin,
+		CacheDir:     filepath.Join(c.StateDir, "factory-cache"),
+		Variant:      variant,
+		BackupDir:    c.Settings.Get().Backups(),
+		FullBackup:   fullBackup,
+	}
 	if err := os.MkdirAll(job.BackupDir, 0o755); err != nil {
 		return fail("backup_dir", err)
 	}
@@ -346,6 +364,30 @@ func (c *Core) SetBackupDir(dir string) error {
 func (c *Core) SetLanguage(lang string) error {
 	_, err := c.Settings.Update(func(s *settings.Settings) { s.Language = lang })
 	return err
+}
+
+// SetOrigin switches the community region between CN (folotoy.cn) and Global (folotoy.com).
+func (c *Core) SetOrigin(origin string) error {
+	if c.Sync.Running() || c.Flash.Active() {
+		return fail("busy", errors.New("another task is running"))
+	}
+	origin = strings.TrimRight(strings.TrimSpace(origin), "/")
+	if origin == "" || origin == settings.OriginCN {
+		origin = settings.OriginCN
+	} else if origin != settings.OriginGlobal {
+		return fail("request", errors.New("invalid region origin"))
+	}
+	storeVal := origin
+	if storeVal == settings.OriginCN {
+		storeVal = ""
+	}
+	if _, err := c.Settings.Update(func(s *settings.Settings) { s.Origin = storeVal }); err != nil {
+		return fail("other", err)
+	}
+	if c.Sync != nil && c.Sync.Client != nil {
+		c.Sync.Client.Origin = origin
+	}
+	return nil
 }
 
 // RevealPath resolves a folder to show: "backup", "restore-session", "play" (with

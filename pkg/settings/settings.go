@@ -10,6 +10,11 @@ import (
 	"sync"
 )
 
+const (
+	OriginCN     = "https://ai-passport.folotoy.cn"
+	OriginGlobal = "https://ai-passport.folotoy.com"
+)
+
 type Settings struct {
 	// LibraryDir is where plays, images and firmware are stored. Empty until the user confirms one.
 	LibraryDir string `json:"libraryDir"`
@@ -17,6 +22,16 @@ type Settings struct {
 	Language string `json:"language"`
 	// BackupDir keeps factory-restore backups and identity-area copies. Empty means DefaultBackupDir.
 	BackupDir string `json:"backupDir,omitempty"`
+	// Origin is the community site origin ("" defaults to OriginCN; or OriginGlobal).
+	Origin string `json:"origin,omitempty"`
+}
+
+// EffectiveOrigin returns the configured origin, defaulting to OriginCN.
+func (c Settings) EffectiveOrigin() string {
+	if c.Origin == OriginGlobal {
+		return OriginGlobal
+	}
+	return OriginCN
 }
 
 // DefaultBackupDir matches the standalone factory restore tool, so earlier backups stay together.
@@ -64,10 +79,14 @@ func Open(dir string) (*Store, error) {
 	if !validLanguage(s.cur.Language) {
 		s.cur.Language = "auto"
 	}
+	if !validOrigin(s.cur.Origin) {
+		s.cur.Origin = ""
+	}
 	return s, nil
 }
 
 func validLanguage(l string) bool { return l == "auto" || l == "zh" || l == "en" }
+func validOrigin(o string) bool   { return o == "" || o == OriginCN || o == OriginGlobal }
 
 func (s *Store) Get() Settings {
 	s.mu.Lock()
@@ -82,6 +101,9 @@ func (s *Store) Update(change func(*Settings)) (Settings, error) {
 	change(&next)
 	if !validLanguage(next.Language) {
 		return s.cur, errors.New("invalid language")
+	}
+	if !validOrigin(next.Origin) {
+		return s.cur, errors.New("invalid origin")
 	}
 	if err := WriteJSONAtomic(s.path, next); err != nil {
 		return s.cur, err

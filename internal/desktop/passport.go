@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,101 +12,32 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/FoloToy/ai-passport-desktop/pkg/factory"
+	"github.com/FoloToy/ai-passport-desktop/pkg/syncer"
 )
 
 // The 通行证 (Passport) editor's server side: which edition a device is (looked up
 // by SN, as the Android app and the mini program do), and what was last sent to
 // each device, since the firmware can't be read back.
 
-// ProductAPI answers GET /v1/toys/sn/{sn}/product.
+// ProductAPI answers GET /v1/toys/sn/{sn}/product (legacy fallback).
 var ProductAPI = "https://api.folotoy.cn"
 
 var snPattern = regexp.MustCompile(`^[0-9A-Fa-f]{12}$`)
 
-// productType normalizes the product key: "standard", "trae", "jd" or "unknown".
-func productType(v string) string {
-	t := strings.Join(strings.FieldsFunc(strings.ToLower(strings.TrimSpace(v)), func(r rune) bool { return r == ' ' || r == '_' || r == '\t' }), "-")
-	switch {
-	case t == "":
-		return "unknown"
-	case t == "jd-passport":
-		return "jd"
-	case t == "trae" || t == "traecard" || strings.HasPrefix(t, "trae-") || strings.Contains(t, "trae-card"):
-		return "trae"
-	default:
-		return "standard"
-	}
-}
+// productType normalizes the product key: "standard", "motion", "trae", "jd" or "unknown".
+func productType(v string) string { return factory.NormalizeProduct(v) }
 
-// productValue reads the product key from the API's answer (its shape varies).
-func productValue(raw []byte) string {
-	var root map[string]any
-	if json.Unmarshal(raw, &root) != nil {
-		return ""
-	}
-	var src any = root
-	switch d := root["data"].(type) {
-	case map[string]any:
-		src = d
-		if x, ok := d["device"].(map[string]any); ok {
-			src = x
-		} else if x, ok := d["product"].(map[string]any); ok {
-			src = x
-		}
-	case string:
-		return d
-	default:
-		if x, ok := root["device"].(map[string]any); ok {
-			src = x
-		} else if x, ok := root["product"].(map[string]any); ok {
-			src = x
-		}
-	}
-	o, _ := src.(map[string]any)
-	s := func(k string) string { v, _ := o[k].(string); return v }
-	for _, k := range []string{"product_key", "productKey"} {
-		if v := s(k); v != "" {
-			return v
-		}
-	}
-	for _, k := range []string{"is_trae", "isTrae"} {
-		if v, ok := o[k].(bool); ok {
-			if v {
-				return "trae"
-			}
-			return "standard"
-		}
-	}
-	for _, k := range []string{"product_type", "productType", "type", "product_code", "productCode"} {
-		if v := s(k); v != "" {
-			return v
-		}
-	}
-	return ""
-}
+// productValue reads landing_kind / product_key from the API's answer.
+func productValue(raw []byte) string { return factory.ReadProductValue(raw) }
 
-// lookupProduct asks the product API; any failure means "unknown" (generic editor).
-func lookupProduct(ctx context.Context, sn string) string {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ProductAPI+"/v1/toys/sn/"+strings.ToLower(sn)+"/product", nil)
-	if err != nil {
-		return "unknown"
+// lookupProduct tries POST <origin>/api/devices/landing first, falling back to legacy ProductAPI.
+func lookupProduct(ctx context.Context, origin, sn string) string {
+	if origin == "" {
+		origin = syncer.DefaultOrigin
 	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "unknown"
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "unknown"
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if err != nil {
-		return "unknown"
-	}
-	return productType(productValue(b))
+	return factory.LookupProduct(ctx, http.DefaultClient, origin, ProductAPI, sn)
 }
 
 // passportRecord is what was last sent to one device. Images are stored next to it.

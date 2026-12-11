@@ -13,7 +13,14 @@ const I18N = {
     hero_title: '玩法社区', hero_count: '款玩法', hero_sub: '把喜欢的创意，写进你的 AI Passport',
     featured_kicker: 'Curated by AI Passport', featured: '官方精选', featured_badge: '官方精选',
     tab_all: '全部玩法', search_ph: '搜索玩法名字、简介或作者…',
-    sort_newest: '最新', sort_downloads: '下载最多', sort_hearts: '点赞最多', sort_comments: '讨论最多',
+    sort_newest: '最新', sort_downloads: '下载', sort_hearts: '点赞', sort_comments: '讨论',
+    dev_filter_all: '全部机型', dev_filter_motion: '体感版', dev_filter_standard: '标准版',
+    motion_badge: 'MOTION', motion_only: '体感版专属',
+    s_region: '区域与服务器', s_region_sub: '切换中国大陆（folotoy.cn）或国际（folotoy.com）社区与官方默认固件源。',
+    region_cn: '中国大陆 · folotoy.cn', region_global: 'Global · folotoy.com', region_switched: '已切换服务器',
+    app_update_title: '软件更新', app_update_check: '检查软件更新', app_update_checking: '正在检查更新…',
+    app_update_latest: '已是最新版本', app_update_found: v => `发现新版本 v${v}`,
+    app_update_download: '下载更新', app_update_notes: '更新说明', app_update_err: '检查软件更新失败',
     results: n => `共 ${n} 款玩法`, developer: '开发者', install: '刷入', not_ready: '未下载', removed: '已下架',
     updated_today: '今日更新', updated_yesterday: '昨日更新', updated_days: n => `${n} 天前更新`,
     empty_title: '没有找到玩法', empty_sub: '换个关键词或分类试试',
@@ -112,103 +119,110 @@ const I18N = {
     err_backup_dir: '无法写入备份目录。', err_not_cancellable: '已开始写入，为避免设备损坏，会等写入和校验完成。', err_cancelled: '已停止。',
   },
   en: {
-    nav_library: 'App Library', nav_settings: 'Settings',
-    sidebar_title: 'Categories', all_plays: 'All apps', topics: 'Collections',
-    hero_title: 'App Library', hero_count: 'apps', hero_sub: 'Put the ideas you love into your AI Passport',
-    featured_kicker: 'Curated by AI Passport', featured: 'Staff picks', featured_badge: 'Staff pick',
-    tab_all: 'All apps', search_ph: 'Search by name, description or author…',
-    sort_newest: 'Newest', sort_downloads: 'Downloads', sort_hearts: 'Most liked', sort_comments: 'Most discussed',
-    results: n => `${n} apps`, developer: 'by', install: 'Install', not_ready: 'Not downloaded', removed: 'Removed',
+    nav_library: 'Plays', nav_settings: 'Settings',
+    sidebar_title: 'Categories', all_plays: 'All plays', topics: 'Collections',
+    hero_title: 'Plays', hero_count: 'plays', hero_sub: 'Flash ideas you love onto your AI Passport',
+    featured_kicker: 'Curated by AI Passport', featured: 'Official Picks', featured_badge: 'Official Pick',
+    tab_all: 'All plays', search_ph: 'Search plays, descriptions or authors…',
+    sort_newest: 'Latest', sort_downloads: 'Downloads', sort_hearts: 'Likes', sort_comments: 'Discussed',
+    dev_filter_all: 'All models', dev_filter_motion: 'Motion', dev_filter_standard: 'Standard',
+    motion_badge: 'MOTION', motion_only: 'Motion Only',
+    s_region: 'Region & Server', s_region_sub: 'Switch between China (folotoy.cn) and Global (folotoy.com) community and default firmware servers.',
+    region_cn: 'China · folotoy.cn', region_global: 'Global · folotoy.com', region_switched: 'Server switched',
+    app_update_title: 'App updates', app_update_check: 'Check for app updates', app_update_checking: 'Checking for updates…',
+    app_update_latest: 'Up to date', app_update_found: v => `New version v${v} available`,
+    app_update_download: 'Download update', app_update_notes: 'Release notes', app_update_err: 'Update check failed',
+    results: n => `${n} plays`, developer: 'by', install: 'Install', not_ready: 'Not downloaded', removed: 'Removed',
     updated_today: 'Updated today', updated_yesterday: 'Updated yesterday', updated_days: n => `Updated ${n}d ago`,
-    empty_title: 'No apps found', empty_sub: 'Try another keyword or category',
-    detail_title: 'App details', tab_intro: 'Overview', tab_usage: 'How to use', tab_changelog: 'Changelog',
-    nothing_here: 'Nothing here yet', flash_device: 'Install to device', flash_hint: 'Installing replaces the app currently on the device.',
+    empty_title: 'No plays found', empty_sub: 'Try another keyword or filter',
+    detail_title: 'Play details', tab_intro: 'Overview', tab_usage: 'How to use', tab_changelog: 'Changelog',
+    nothing_here: 'Nothing here yet', flash_device: 'Install via USB', flash_hint: 'Installing replaces the current play on your device.',
     open_folder: 'Show files', open_web: 'Web page', firmware: 'Firmware', size: 'Size',
-    no_firmware: 'The firmware is not downloaded yet. It is downloaded and kept the first time you install, so later installs need no download.', removed_note: 'This app was removed from the community; a local copy is kept.',
+    no_firmware: 'Firmware downloads automatically on first install and is cached locally.', removed_note: 'Removed from the community; a local copy is kept.',
     downloads: 'Downloads', hearts: 'Likes', favorites: 'Saves', comments: 'Comments',
     welcome_title: 'Welcome to AI Passport',
-    welcome_sub: 'First, download the app info and images from the community to this computer; after that you can browse without a network. Firmware is downloaded the first time you install an app and kept, so the next install needs no download.',
+    welcome_sub: 'Download the play catalog and images once to browse offline. Firmware is fetched on demand when you install.',
     folder_label: 'Library folder', change: 'Change', start_update: 'Start download',
-    fact_plays: 'Apps', fact_size: 'Estimated size', fact_free: 'Free space', about_n: n => `about ${n}`,
-    unknown: 'Unknown', path_ph: 'Type a full folder path',
+    fact_plays: 'Plays', fact_size: 'Estimated size', fact_free: 'Free space', about_n: n => `~${n}`,
+    unknown: 'Unknown', path_ph: 'Enter full folder path',
     sync_title: 'Update library', sync_running: 'Updating…', sync_done: 'Update complete', sync_failed: 'Update failed', sync_cancelled: 'Update stopped',
-    phase_listing: 'Fetching the app list', phase_topics: 'Fetching collections', phase_planning: 'Checking local files',
-    phase_catalog: 'Downloading app info and images', phase_firmware: 'Downloading firmware', phase_indexing: 'Building the library', phase_moving: 'Moving the library folder',
-    throttled: s => `The firmware server is rate limiting; resuming in ${s}`, firmware_progress: (a, b) => `Firmware ${a} / ${b}`, pill_firmware: 'Firmware', pill_wait: 'Waiting',
-    browse_while: 'App info is ready to browse; firmware keeps downloading in the background.', no_fw_btn: 'No firmware',
-    fetch_title: 'Downloading this app\'s firmware…', fetch_wait: s => `The firmware server is busy. Try again in ${s}.`, fetch_queue: 'Moved to the front of the download queue…',
+    phase_listing: 'Fetching plays list', phase_topics: 'Fetching collections', phase_planning: 'Checking local files',
+    phase_catalog: 'Downloading play info and images', phase_firmware: 'Downloading firmware', phase_indexing: 'Building library', phase_moving: 'Moving library folder',
+    throttled: s => `Server rate-limited; resuming in ${s}`, firmware_progress: (a, b) => `Firmware ${a} / ${b}`, pill_firmware: 'Firmware', pill_wait: 'Waiting',
+    browse_while: 'Catalog is ready; firmware continues downloading in the background.', no_fw_btn: 'No firmware',
+    fetch_title: 'Downloading firmware…', fetch_wait: s => `Firmware server busy. Retry in ${s}.`, fetch_queue: 'Prioritized in download queue…',
     done_count: 'Done', total_count: 'Total', failed_count: 'Failed', downloaded: 'Downloaded', speed: 'Speed',
-    stop: 'Stop', close: 'Close', retry_failed: 'Retry failed items', run_in_bg: 'Run in background', continue_update: 'Continue',
+    stop: 'Stop', close: 'Close', retry_failed: 'Retry failed', run_in_bg: 'Background', continue_update: 'Continue',
     added: n => `${n} new`, updated: n => `${n} updated`, removed_n: n => `${n} removed`,
-    sync_pill: 'Updating', update_available: 'New apps', update_now: 'Update now',
-    banner_incomplete: 'The last update did not finish; some apps cannot be installed yet.', banner_update: n => `${n} new or updated apps are available.`,
+    sync_pill: 'Updating', update_available: 'New plays', update_now: 'Update now',
+    banner_incomplete: 'Last update was interrupted; some plays are not ready yet.', banner_update: n => `${n} new or updated plays available.`,
     move_title: 'Move library', moving_pill: 'Moving',
-    flash_title: 'Install to device', step_connect: 'Connect your AI Passport with a USB data cable, then pick the device.',
-    searching: 'Looking for devices…', no_ports: 'No device found. Check that: ① the device is connected by USB; ② the cable carries data (some only charge); ③ another USB port helps; ④ if not, hold BOOT while plugging in USB. The list refreshes by itself.',
-    no_passport: 'No AI Passport found; only other serial devices are listed. Plug in the AI Passport and the list refreshes by itself. Do not pick another device unless you are sure.',
-    r_not_seen: 'No AI Passport has appeared yet. Check that the cable carries data, try another USB port, or hold BOOT while plugging in USB.',
-    r_waited: (s, max) => `Waited ${s} s (up to ${max} s)`,
-    err_port_permission: 'You don’t have permission to open the device’s serial port. On Linux, install the .deb package (it sets up device access), then replug the device. Or run sudo usermod -aG dialout $USER, then log out and back in.',
-    err_no_device: 'Device not found: the selected port is gone. Plug in the device, click Refresh and choose it again.',
-    port_conflict: 'Port conflict', port_conflict_help: 'Multiple devices report the same serial port. Connect only the AI Passport you intend to install to, unplug and reconnect it, then refresh. If the conflict remains, check the port numbers in Windows Device Manager.', err_port_conflict: 'Installation stopped because multiple devices share this port. Resolve the conflict and refresh before trying again.',
+    flash_title: 'Install to device', step_connect: 'Connect AI Passport via USB data cable, then pick the port.',
+    searching: 'Looking for devices…', no_ports: 'No device found. Use a data USB cable directly connected to your computer, or hold BOOT while plugging in.',
+    no_passport: 'No AI Passport detected. Only other serial ports are listed.',
+    r_not_seen: 'No AI Passport detected yet. Check your data cable or hold BOOT while plugging in USB.',
+    r_waited: (s, max) => `Waited ${s}s (max ${max}s)`,
+    err_port_permission: 'No permission to open the serial port. On Linux, install the .deb package and replug, or add your user to the dialout group.',
+    err_no_device: 'Selected port disappeared. Reconnect AI Passport and refresh.',
+    port_conflict: 'Port conflict', port_conflict_help: 'Multiple devices share this port. Connect only one AI Passport, replug, and refresh.', err_port_conflict: 'Stopped: multiple devices share this port. Resolve the conflict and refresh.',
     port_recommended: 'AI Passport', refresh: 'Refresh', start_flash: 'Install', cancel: 'Cancel',
     flash_warn: 'Do not unplug the device or quit the app while installing.',
-    stage_checking: 'Checking firmware', stage_connecting: 'Connecting to the device', stage_writing: 'Writing firmware',
-    stage_verifying: 'Verifying', stage_resetting: 'Restarting the device',
-    flash_done: 'Installed', flash_done_sub: 'The device has restarted into the new app.', flash_done_replug: 'The device did not restart by itself. Unplug and replug USB once.', flash_failed: 'Install failed',
+    stage_checking: 'Checking firmware', stage_connecting: 'Connecting', stage_writing: 'Writing firmware',
+    stage_verifying: 'Verifying', stage_resetting: 'Restarting device',
+    flash_done: 'Installed', flash_done_sub: 'Device restarted into the new play.', flash_done_replug: 'Device did not auto-restart. Unplug and replug USB.', flash_failed: 'Install failed',
     retry: 'Retry', done: 'Done', log: 'Details', chip: 'Chip', mac: 'MAC', flash_size: 'Flash',
-    settings_title: 'Settings', s_library: 'Library folder', s_library_sub: 'Apps, images and firmware are stored here.',
+    settings_title: 'Settings', s_library: 'Library folder', s_library_sub: 'Plays, images, and cached firmware live here.',
     change_dir: 'Change folder', reveal: 'Show in Finder', reveal_win: 'Show in Explorer', usage: 'Used', files: 'Files', free: 'Free space',
-    s_data: 'App data', s_data_sub: 'Download the latest apps from the AI Passport community. Firmware is downloaded when you install an app and kept in the library folder.',
+    s_data: 'Play library', s_data_sub: 'Sync plays from the AI Passport community. Firmware downloads on demand when you install.',
     last_sync: 'Last update',
-    never: 'Never', plays_ready: 'Firmware downloaded', check_update: 'Check for updates', checking: 'Checking…',
+    never: 'Never', plays_ready: 'Cached firmware', check_update: 'Check library updates', checking: 'Checking…',
     up_to_date: 'Up to date', status: 'Status', complete: 'Complete', incomplete: 'Incomplete',
-    s_language: 'Language', lang_auto: 'System', s_about: 'About', version: 'Version', worker: 'Flashing component',
-    worker_ok: 'Ready', worker_missing: 'Missing (use the full installer)', source: 'Source',
-    move_q: 'Move the existing apps to the new folder?', move_yes: 'Move apps', move_no: 'Only switch folder',
-    move_no_sub: 'If the new folder has no apps, download them again.',
-    dir_changed: 'Library folder changed', saved: 'Saved',
-    err_network: 'Network error. Check your connection and try again.', err_disk_space: 'Not enough disk space.', err_busy: 'Another task is running. Try again later.',
+    s_language: 'Language', lang_auto: 'System', s_about: 'About', version: 'Version', worker: 'Flasher',
+    worker_ok: 'Ready', worker_missing: 'Missing', source: 'Source',
+    move_q: 'Move existing plays to the new folder?', move_yes: 'Move plays', move_no: 'Switch folder only',
+    move_no_sub: 'If the new folder is empty, sync again to download plays.',
+    dir_changed: 'Library folder updated', saved: 'Saved',
+    err_network: 'Network error. Check your connection and retry.', err_disk_space: 'Not enough disk space.', err_busy: 'Another task is running. Try again later.',
     err_target: 'Cannot write to the selected folder.', err_not_empty: 'The new folder is not empty. Choose an empty folder.', err_path: 'Invalid folder.',
-    err_wrong_chip: 'The detected chip is not ESP32-C3, so this is not an AI Passport.', err_secure: 'Secure Boot or Flash Encryption is enabled; cannot install.',
-    err_flash_size: 'The device flash is smaller than 8 MB.', err_connect: 'Cannot connect to the device. Reconnect the cable and retry; if it still fails, hold BOOT while plugging in USB.',
-    err_checksum: 'Firmware check failed. Update the library again.', err_image: 'Invalid firmware file.', err_image_chip: 'This firmware is not built for AI Passport (ESP32-C3).',
-    err_worker: 'The flashing component is unavailable.', err_other: 'Something went wrong.', err_no_picker: 'Type the folder path instead.',
-    err_rate_limited: 'The firmware server is busy. Try again later.', err_no_firmware: 'This app has no downloadable firmware.', err_not_ready: 'Firmware not downloaded yet.',
+    err_wrong_chip: 'Detected chip is not ESP32-C3 (not an AI Passport).', err_secure: 'Secure Boot or Flash Encryption is enabled; cannot install.',
+    err_flash_size: 'Device flash is smaller than 8 MB.', err_connect: 'Cannot connect. Replug the cable or hold BOOT while plugging in USB.',
+    err_checksum: 'Firmware checksum mismatch. Update the library and retry.', err_image: 'Invalid firmware file.', err_image_chip: 'Firmware is not built for ESP32-C3.',
+    err_worker: 'Flasher unavailable.', err_other: 'Something went wrong.', err_no_picker: 'Enter the folder path directly.',
+    err_rate_limited: 'Firmware server busy. Try again shortly.', err_no_firmware: 'No downloadable firmware for this play.', err_not_ready: 'Firmware not downloaded yet.',
     // factory restore
-    nav_restore: 'Device tools', tools_title: 'Device tools', tools_lead: 'Back up or restore the firmware on an AI Passport. Both tools find the device by themselves; no port to choose.', restore_title: 'Factory restore',
-    backup_title: 'Back up firmware', backup_lead: 'Read the whole firmware on the device and save it on this computer (8 MB). It only reads; the device is not changed. Make one before installing an app or restoring.',
-    backup_start: 'Start backup', backup_again: 'Back up again', b_idle_sub: 'Connect one AI Passport and click “Start backup”; replug USB once if asked while it waits.',
-    b_backup: 'Reading the firmware', b_backup_sub: 'About 1–3 minutes; keep the device connected', b_verifying: 'Checking the backup', b_verifying_sub: 'Comparing it with the device',
-    b_done: 'Backup finished', b_done_sub: 'The firmware is saved and matches the device.', b_failed: 'The backup did not finish', b_saved_to: 'Saved to',
-    b_warn: 'Do not unplug the device during the backup. It only reads; nothing is written to the device.', r_busy_backup: 'A firmware backup is running. Wait for it to finish.', r_busy_restore: 'A factory restore is running. Wait for it to finish.',
-    restore_lead: 'Put the factory firmware back on an AI Passport. Use it when the device will not start after installing an app, keeps rebooting, or disconnects soon after you plug it in.',
-    restore_step1: 'Connect only the AI Passport you want to restore', restore_step2: 'Click “Restore factory firmware”; while it waits, unplug and replug USB once if asked',
-    restore_start: 'Restore factory firmware', restore_confirm: 'Make sure only one AI Passport is connected. Do not unplug it or close the app once it starts.',
-    restore_go: 'Start', r_warn: 'Do not unplug the device or quit the app during the restore.', restore_stop: 'Stop', restore_stopping: 'Stopping safely…', restore_again: 'Restore again',
-    r_idle: 'Ready', r_idle_sub: 'No port to choose; the app finds the device by itself.',
+    nav_restore: 'Device tools', tools_title: 'Device tools', tools_lead: 'Back up or restore AI Passport firmware automatically via USB.', restore_title: 'Restore default play',
+    backup_title: 'Back up firmware', backup_lead: 'Save the full 8 MB flash from your device to this computer (read-only).',
+    backup_start: 'Start backup', backup_again: 'Back up again', b_idle_sub: 'Connect one AI Passport and click Start backup.',
+    b_backup: 'Reading firmware', b_backup_sub: 'Takes 1–3 minutes; keep connected', b_verifying: 'Verifying backup', b_verifying_sub: 'Checking MD5 against the device',
+    b_done: 'Backup complete', b_done_sub: 'Saved and verified against the device.', b_failed: 'Backup failed', b_saved_to: 'Saved to',
+    b_warn: 'Keep the device connected during backup. Nothing is written to the device.', r_busy_backup: 'Backup in progress. Wait for it to finish.', r_busy_restore: 'Restore in progress. Wait for it to finish.',
+    restore_lead: 'Restore official default firmware on your AI Passport. Automatically matches your device edition online, with bundled offline fallback.',
+    restore_step1: 'Connect only the AI Passport to restore', restore_step2: 'Click Restore default play; replug USB once if prompted',
+    restore_start: 'Restore default play', restore_confirm: 'Confirm only one AI Passport is connected. Do not unplug or quit during restore.',
+    restore_go: 'Start restore', r_warn: 'Do not unplug the device or quit the app during restore.', restore_stop: 'Stop', restore_stopping: 'Stopping safely…', restore_again: 'Restore again',
+    r_idle: 'Ready', r_idle_sub: 'The app detects your device automatically.',
     r_preparing: 'Preparing', r_preparing_sub: 'Running safety checks',
-    r_waiting: 'Waiting for the device', r_replug: 'If nothing happens, unplug and replug USB once.', r_multiple: 'More than one device is connected. Keep only the one to restore.',
-    r_code43: p => `Windows reports a USB error on ${p}. Unplug and replug the device once.`,
-    r_connecting: 'Device connected', r_connecting_sub: 'Checking the device',
-    r_backup: 'Backing up', r_backup_sub: 'Keep the device connected',
-    r_writing: 'Writing factory firmware', r_writing_sub: 'Do not unplug or close the app',
+    r_waiting: 'Waiting for device', r_replug: 'Unplug and replug USB once if nothing happens.', r_multiple: 'Multiple devices connected. Keep only one plugged in.',
+    r_code43: p => `Windows reported a USB error on ${p}. Replug the device once.`,
+    r_connecting: 'Device connected', r_connecting_sub: 'Checking device',
+    r_backup: 'Backing up', r_backup_sub: 'Keep connected',
+    r_writing: 'Writing default firmware', r_writing_sub: 'Do not unplug or quit',
     r_verifying: 'Verifying', r_verifying_sub: 'Almost done; do not unplug',
-    r_resetting: 'Restarting the device', r_resetting_sub: 'Almost done',
-    r_done: 'Factory firmware restored', r_done_sub: 'The device has restarted.', r_done_replug: 'The device did not restart by itself. Unplug and replug USB once.',
-    r_failed: 'The restore did not finish', r_failed_sub: 'Replug the device and try again.',
+    r_resetting: 'Restarting device', r_resetting_sub: 'Almost done',
+    r_done: 'Default firmware restored', r_done_sub: 'Device has restarted.', r_done_replug: 'Device did not auto-restart. Unplug and replug USB.',
+    r_failed: 'Restore failed', r_failed_sub: 'Replug the device and try again.',
     r_cancelled: 'Stopped', r_cancelled_sub: 'Nothing was written.',
-    r_busy_flash: 'An app is being installed. Wait for it to finish first.',
-    r_blank_id: 'The device identity area (serial number and keys) is empty. The factory firmware is installed, but the device may fail to sign in online. Contact FoloToy with the MAC address.',
-    r_unknown_id: 'No complete serial number and keys were found in the identity area. If the device cannot sign in online, contact FoloToy with the MAC address.',
-    open_backup: 'Open backup folder', r_options: 'Options', r_backup_dir: 'Backup folder', r_full: 'Also back up the whole flash (recommended; about 8 MB, 1–2 extra minutes)',
-    r_safety: 'The restore never erases the whole flash and never rewrites the identity area (serial number and keys). It backs up first and verifies every segment afterwards.',
-    r_fw: 'Factory firmware', restore_link: 'Device will not start? Try a factory restore',
-    cardid_overwritten: 'This app overwrote the device identity area (serial number and keys). The previous contents are in the backup folder; contact FoloToy if you need them restored.',
-    err_not_found: 'No device was found within 150 seconds. Close other serial tools, then hold BOOT while plugging in USB and try again.',
-    err_firmware: 'The bundled factory firmware failed its check. Reinstall the app.', err_backup: 'Reading the backup from the device failed. Replug it and try again.',
-    err_write: 'Writing or verifying the factory firmware failed. Keep it plugged in and restore again.', err_cardid_changed: 'Serious error: the identity area changed during the restore. Stop using this device and contact FoloToy.',
-    err_backup_dir: 'Cannot write to the backup folder.', err_not_cancellable: 'Writing has started. To protect the device it will finish writing and verifying first.', err_cancelled: 'Stopped.',
+    r_busy_flash: 'A play is being installed. Wait for it to finish.',
+    r_blank_id: 'Device identity area is empty. Firmware is restored, but online auth may fail. Contact FoloToy with the MAC address.',
+    r_unknown_id: 'Incomplete identity area detected. Contact FoloToy with the MAC address if online auth fails.',
+    open_backup: 'Open backup folder', r_options: 'Options', r_backup_dir: 'Backup folder', r_full: 'Back up full 8 MB flash first (recommended)',
+    r_safety: 'Never erases the whole flash or overwrites an intact identity area. Backs up before writing and verifies every segment.',
+    r_fw: 'Default firmware', restore_link: 'Device won’t boot? Restore default play',
+    cardid_overwritten: 'This play overwrote the identity area. A backup was saved in your backup folder; contact FoloToy if recovery is needed.',
+    err_not_found: 'No device found within 150s. Close other serial tools, hold BOOT while plugging in USB, and retry.',
+    err_firmware: 'Official firmware check failed. Retry or reinstall the app.', err_backup: 'Backup read failed. Replug and retry.',
+    err_write: 'Write or verify failed. Keep plugged in and retry.', err_cardid_changed: 'Critical: identity area changed during restore. Stop using this device and contact FoloToy.',
+    err_backup_dir: 'Cannot write to backup folder.', err_not_cancellable: 'Writing has started; waiting for write and verify to complete safely.', err_cancelled: 'Stopped.',
   },
 };
 
@@ -260,6 +274,23 @@ const ICON = {
   usb: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v14m0 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0-6 4-3V6m-4 8-4-3V8"/></svg>',
 };
 
+/** Canonical 24x24 AI Passport DeviceIcon SVG (exact geometry from Android DeviceIcon.kt). */
+function deviceIconSvg(size = 18, selected = false) {
+  return `<svg class="device-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">`
+    + (selected ? '<rect x="7.6" y="5.0" width="7.4" height="8.6" rx="1.0" fill="currentColor" fill-opacity="0.35"/>' : '')
+    + '<rect x="5.25" y="1.6" width="13.5" height="20.8" rx="2.6" stroke="currentColor" stroke-width="1.6"/>'
+    + '<rect x="7.6" y="5.0" width="7.4" height="8.6" rx="1.0" stroke="currentColor" stroke-width="1.3"/>'
+    + '<rect x="7.6" y="15.6" width="6.2" height="4.6" rx="0.9" stroke="currentColor" stroke-width="1.3"/>'
+    + '<rect x="10.2" y="3.0" width="3.6" height="1.3" rx="0.65" fill="currentColor"/>'
+    + '<rect x="15.9" y="8.6" width="1.4" height="1.4" rx="0.7" fill="currentColor"/>'
+    + '<rect x="15.2" y="15.6" width="1.6" height="4.6" rx="0.8" fill="currentColor"/>'
+    + '<rect x="18.75" y="5.0" width="1.0" height="1.8" rx="0.5" fill="currentColor"/>'
+    + '<rect x="18.75" y="8.0" width="1.0" height="1.8" rx="0.5" fill="currentColor"/>'
+    + '<rect x="18.75" y="11.0" width="1.0" height="1.8" rx="0.5" fill="currentColor"/>'
+    + '<rect x="4.25" y="5.0" width="1.0" height="2.8" rx="0.5" fill="currentColor"/>'
+    + '</svg>';
+}
+
 /* ---------------- API ---------------- */
 async function api(path, body) {
   const opt = { headers: { 'X-Plays-Token': TOKEN } };
@@ -293,19 +324,20 @@ const showError = e => toast(errText(e.code, e.message), true);
 
 /* ---------------- state ---------------- */
 const S = {
-  restore: { full: true, confirm: false, logOpen: false },
+  restore: { full: true, variant: '', confirm: false, logOpen: false },
   server: null,
   catalog: null,
   catalogKey: '',
   byId: new Map(),
   bySlug: new Map(),
-  view: { cat: 'all', tab: 'all', q: '', sort: 'newest' },
+  view: { cat: 'all', tab: 'all', device: 'all', q: '', sort: 'newest' },
   limit: 60,
   detail: { slug: null, img: 0, tab: 'intro' },
   modal: null, // 'sync' | 'flash' | 'move'
   flash: { mode: 'play', slug: null, path: '', label: '', agree: false, ports: null, port: '', scanning: false, scanTimer: null },
   pendingDir: '',
   checking: false,
+  appUpdate: { checking: false, checked: false, data: null, error: '' },
   advanced: localStorage.getItem('plays-advanced') === '1',
   versionTaps: [],
 };
@@ -353,6 +385,7 @@ function libraryHash(v = S.view) {
   const p = new URLSearchParams();
   if (v.cat !== 'all') p.set('cat', v.cat);
   if (v.tab !== 'all') p.set('tab', v.tab);
+  if (v.device && v.device !== 'all') p.set('device', v.device);
   if (v.q) p.set('q', v.q);
   if (v.sort !== 'newest') p.set('sort', v.sort);
   const s = p.toString();
@@ -363,7 +396,13 @@ function applyRoute() {
   const r = parseRoute();
   if (r.name === 'library') {
     if (!r.play) {
-      S.view = { cat: r.params.get('cat') || 'all', tab: r.params.get('tab') || 'all', q: r.params.get('q') || '', sort: r.params.get('sort') || 'newest' };
+      S.view = {
+        cat: r.params.get('cat') || 'all',
+        tab: r.params.get('tab') || 'all',
+        device: r.params.get('device') || 'all',
+        q: r.params.get('q') || '',
+        sort: r.params.get('sort') || 'newest',
+      };
     }
     if (r.play !== S.detail.slug) {
       S.detail = { slug: r.play || null, img: 0, tab: 'intro' };
@@ -379,10 +418,10 @@ function applyRoute() {
 function renderTop() {
   const r = parseRoute();
   $('#topnav').innerHTML = `
-    <a href="#/device" class="${r.name === 'device' ? 'active' : ''}">${t('nav_device')}</a>
+    <a href="#/device" class="${r.name === 'device' ? 'active' : ''}">${deviceIconSvg(17, r.name === 'device')}<span>${t('nav_device')}</span></a>
     <a href="${libraryHash()}" class="${r.name === 'library' ? 'active' : ''}">${t('nav_plays')}</a>
     <a href="#/tools" class="${r.name === 'tools' ? 'active' : ''}">${t('nav_tools')}</a>
-    <a href="#/me" class="${r.name === 'me' || r.name === 'settings' ? 'active' : ''}">${t('nav_me')}</a>`;
+    <a href="#/me" class="${r.name === 'me' || r.name === 'settings' ? 'active' : ''}">${t('nav_me')}${S.appUpdate.data && S.appUpdate.data.available ? '<span class="nav-dot"></span>' : ''}</a>`;
   renderTopRight();
 }
 
@@ -469,6 +508,40 @@ function renderWelcome() {
 function topicsList() { return (S.catalog && S.catalog.topics) || []; }
 function tabTopics() { return topicsList().filter(x => x.key !== 'must-play'); }
 
+/** Motion Edition (P-20) classification with keyword fallback for older cached indexes. */
+function isMotionOnly(p) {
+  if (!p) return false;
+  if (p.motionOnly) return true;
+  const devs = p.supportedDevices || [];
+  if (devs.length) {
+    const hasMotion = devs.some(x => /^(p20|motion)$/i.test(x));
+    const hasStd = devs.some(x => /^(p10|standard)$/i.test(x));
+    return hasMotion && !hasStd;
+  }
+  const hay = [p.title && p.title.zh, p.title && p.title.en, p.description && p.description.zh, p.description && p.description.en, ...(p.tags || [])].join(' ').toLowerCase();
+  return hay.includes('motion') || hay.includes('p-20') || hay.includes('p20') || hay.includes('体感') || hay.includes('陀螺仪');
+}
+
+function matchesDevice(p, filter) {
+  if (!filter || filter === 'all') return true;
+  const devs = p.supportedDevices || [];
+  if (filter === 'motion') {
+    if (p.motionOnly) return true;
+    if (devs.length) return devs.some(x => /^(p20|motion)$/i.test(x));
+    return isMotionOnly(p);
+  }
+  if (filter === 'standard') {
+    if (isMotionOnly(p)) return false;
+    return !devs.length || devs.some(x => /^(p10|standard)$/i.test(x));
+  }
+  return true;
+}
+
+const CAT_EN_OVERRIDE = {
+  games: 'Games', productivity: 'Productivity', information: 'Info & Displays',
+  learning: 'Learn & Create', media: 'Music & Visuals', social: 'Events & Social', developer: 'Experiments',
+};
+
 function filtered() {
   const v = S.view;
   let list = S.catalog.plays;
@@ -480,6 +553,9 @@ function filtered() {
   if (v.tab !== 'all') {
     const topic = topicsList().find(x => x.key === v.tab);
     if (topic) { const ids = new Set(topic.ids); list = list.filter(p => ids.has(p.id)); }
+  }
+  if (v.device && v.device !== 'all') {
+    list = list.filter(p => matchesDevice(p, v.device));
   }
   if (v.q.trim()) {
     const terms = v.q.trim().toLowerCase().split(/\s+/);
@@ -498,8 +574,19 @@ function filtered() {
 }
 
 function categoryName(key) {
+  if (lang === 'en' && CAT_EN_OVERRIDE[key]) return CAT_EN_OVERRIDE[key];
   const c = S.catalog.categories.find(x => x.key === key);
   return c ? pick(c.name) : key;
+}
+
+function authorAvatarHtml(author, sizeClass = 'card-av') {
+  const name = (author && author.name) || '';
+  if (author && author.avatar) return `<img class="${sizeClass}" src="${media(author.avatar)}" alt="" loading="lazy">`;
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  const tone = Math.abs(hash) % 6;
+  const ch = (Array.from(name.trim())[0] || 'A').toUpperCase();
+  return `<span class="${sizeClass} av-t${tone}">${esc(ch)}</span>`;
 }
 
 function renderLibrary() {
@@ -510,11 +597,11 @@ function renderLibrary() {
   const sidebar = `<aside class="sidebar">
     <h2>${t('sidebar_title')}</h2>
     <button class="nav-item ${v.cat === 'all' ? 'active' : ''}" data-action="cat" data-cat="all"><i>◎</i><span>${t('all_plays')}</span><small>${listed}</small></button>
-    ${cats.map(c => `<button class="nav-item ${v.cat === c.key ? 'active' : ''}" data-action="cat" data-cat="${esc(c.key)}"><i>${esc(c.icon)}</i><span>${esc(pick(c.name))}</span><small>${c.count}</small></button>`).join('')}
+    ${cats.map(c => `<button class="nav-item ${v.cat === c.key ? 'active' : ''}" data-action="cat" data-cat="${esc(c.key)}"><i>${esc(c.icon)}</i><span>${esc(categoryName(c.key))}</span><small>${c.count}</small></button>`).join('')}
     ${topicItems ? `<h3>${t('topics')}</h3>${topicItems}` : ''}
   </aside>`;
 
-  const showFeatured = v.cat === 'all' && v.tab === 'all' && !v.q;
+  const showFeatured = v.cat === 'all' && v.tab === 'all' && (!v.device || v.device === 'all') && !v.q;
   const list = filtered();
   const tabs = tabTopics();
   const st = S.server;
@@ -523,6 +610,7 @@ function renderLibrary() {
   else if (!st.sync.running && st.update.available) banner = `<div class="banner"><p>${t('banner_update', st.update.changes)}</p><button class="btn soft small" data-action="start-sync">${t('update_now')}</button></div>`;
   else if (!st.sync.running && !st.library.complete) banner = `<div class="banner"><p>${t('banner_incomplete')}</p><button class="btn soft small" data-action="start-sync">${t('continue_update')}</button></div>`;
 
+  const devFilter = `<div class="segmented device-filter">${['all', 'motion', 'standard'].map(k => `<button class="${(v.device || 'all') === k ? 'active' : ''}" data-action="device-filter" data-device="${k}">${t('dev_filter_' + k)}</button>`).join('')}</div>`;
   return `<div class="library">${sidebar}<section class="content">
     ${banner}
     <div class="page-head"><div>
@@ -533,9 +621,9 @@ function renderLibrary() {
     ${tabs.length ? `<div class="tabs"><button class="${v.tab === 'all' ? 'active' : ''}" data-action="tab" data-tab="all">${t('tab_all')}</button>${tabs.map(x => `<button class="${v.tab === x.key ? 'active' : ''}" data-action="tab" data-tab="${esc(x.key)}">${esc(pick(x.name))}<small>${x.ids.length}</small></button>`).join('')}</div>` : ''}
     <div class="filters">
       <label class="search">${ICON.search}<input id="search" type="search" value="${esc(v.q)}" placeholder="${esc(t('search_ph'))}" autocomplete="off"></label>
-      <div class="segmented">${['newest', 'downloads', 'hearts', 'comments'].map(k => `<button class="${v.sort === k ? 'active' : ''}" data-action="sort" data-sort="${k}">${t('sort_' + k)}</button>`).join('')}</div>
+      <div class="filter-right">${devFilter}<div class="segmented">${['newest', 'downloads', 'hearts', 'comments'].map(k => `<button class="${v.sort === k ? 'active' : ''}" data-action="sort" data-sort="${k}">${t('sort_' + k)}</button>`).join('')}</div></div>
     </div>
-    ${v.cat !== 'all' || v.tab !== 'all' || v.q ? `<div class="result-line">${t('results', list.length)}</div>` : ''}
+    ${v.cat !== 'all' || v.tab !== 'all' || (v.device && v.device !== 'all') || v.q ? `<div class="result-line">${t('results', list.length)}</div>` : ''}
     <div id="grid-wrap">${renderGrid(list)}</div>
   </section></div>`;
 }
@@ -558,7 +646,7 @@ function renderFeatured() {
     <div class="section-title"><div><div class="section-kicker">${t('featured_kicker')}</div><h2>${t('featured')}</h2></div></div>
     <div class="rail" id="rail">${plays.map(p => `
       <article class="feature-card" data-action="open-play" data-slug="${esc(p.slug)}">
-        <div class="feature-media"><span class="badge">${t('featured_badge')}</span>${p.thumb || p.cover ? `<img src="${media(p.thumb || p.cover)}" alt="" loading="lazy">` : ''}</div>
+        <div class="feature-media"><span class="badge">${t('featured_badge')}</span>${isMotionOnly(p) ? `<span class="badge motion-badge">${t('motion_badge')}</span>` : ''}${p.thumb || p.cover ? `<img src="${media(p.thumb || p.cover)}" alt="" loading="lazy">` : ''}</div>
         <div class="feature-body">
           <h3>${esc(pick(p.title))}</h3>
           <div class="meta">${esc(p.author.name)} · ${esc(categoryName(p.category))}</div>
@@ -597,15 +685,18 @@ async function refreshReady() {
 
 function renderCard(p) {
   const upd = updatedLabel(p);
+  const motion = isMotionOnly(p);
   return `<article class="card" data-action="open-play" data-slug="${esc(p.slug)}">
     <div class="thumb">${p.thumb || p.cover ? `<img src="${media(p.thumb || p.cover)}" alt="" loading="lazy">` : ''}</div>
-    <div class="card-top">${p.removed ? `<span class="chip red">${t('removed')}</span>` : `<span class="chip">${esc(categoryName(p.category))}</span>`}${upd ? `<span class="updated">↻ ${upd}</span>` : ''}</div>
-    <div class="author">${t('developer')} <b>${esc(p.author.name)}</b></div>
+    <div class="card-top"><div class="card-chips">${p.removed ? `<span class="chip red">${t('removed')}</span>` : `<span class="chip">${esc(categoryName(p.category))}</span>`}${motion ? `<span class="chip cyan">${t('motion_badge')}</span>` : ''}</div>${upd ? `<span class="updated">↻ ${upd}</span>` : ''}</div>
     <h3>${esc(pick(p.title))}</h3>
     <p>${esc(pick(p.description))}</p>
-    <div class="card-foot">
-      <div class="stats"><span>${ICON.download}${fmtNum(p.downloads)}</span><span>${ICON.heart}${fmtNum(p.hearts)}</span><span>${ICON.bookmark}${fmtNum(p.favorites)}</span></div>
-      ${installButton(p)}
+    <div class="card-meta">
+      <div class="card-author">${authorAvatarHtml(p.author)}<span>${esc(p.author.name)}</span></div>
+      <div class="card-foot">
+        <div class="stats"><span>${ICON.download}${fmtNum(p.downloads)}</span><span>${ICON.heart}${fmtNum(p.hearts)}</span><span>${ICON.chat}${fmtNum(p.comments)}</span></div>
+        ${installButton(p)}
+      </div>
     </div>
   </article>`;
 }
@@ -679,7 +770,7 @@ function renderDetail() {
     <div class="modal-head"><h2>${t('detail_title')}</h2><button class="close" data-action="close-detail" aria-label="close">${ICON.close}</button></div>
     <div class="modal-body"><div class="detail">
       <div>
-        <div class="detail-author">${p.author.avatar ? `<img class="avatar" src="${media(p.author.avatar)}" alt="">` : '<span class="avatar"></span>'}${esc(p.author.name)}</div>
+        <div class="detail-author">${authorAvatarHtml(p.author, 'avatar')}${esc(p.author.name)}</div>
         <div class="gallery-main">
           ${images.length ? `<img src="${media(images[idx])}" alt="">` : ''}
           ${images.length > 1 ? `<button class="round prev" data-action="img" data-i="${(idx - 1 + images.length) % images.length}">${ICON.left}</button><button class="round next" data-action="img" data-i="${(idx + 1) % images.length}">${ICON.right}</button><span class="gallery-count">${idx + 1} / ${images.length}</span>` : ''}
@@ -687,7 +778,7 @@ function renderDetail() {
         ${images.length > 1 ? `<div class="gallery-thumbs">${images.map((src, i) => `<button class="${i === idx ? 'active' : ''}" data-action="img" data-i="${i}"><img src="${media(src)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
       </div>
       <div>
-        <h1>${esc(pick(p.title))}</h1>
+        <div class="detail-title-row"><h1>${esc(pick(p.title))}</h1>${isMotionOnly(p) ? `<span class="chip cyan">${t('motion_only')}</span>` : ''}</div>
         <div class="install-box">
           <div class="install-row">${installButton(p, true)}${wirelessButton(p)}
             <button class="btn ghost small" data-action="reveal-play" data-slug="${esc(p.slug)}">${reveal}</button>
@@ -813,7 +904,7 @@ function cardidNote(f) {
 }
 
 /* ---------------- factory restore ---------------- */
-const RESTORE_STAGES = ['preparing', 'waiting', 'connecting', 'checking', 'backup', 'writing', 'verifying', 'cardid', 'resetting'];
+const RESTORE_STAGES = ['preparing', 'waiting', 'connecting', 'checking', 'downloading', 'backup', 'writing', 'verifying', 'cardid', 'resetting'];
 
 function restoreState() {
   const f = S.server.flash;
@@ -871,7 +962,7 @@ function runningBody(f, kind, steps) {
   if (f.stage === 'waiting') sub = f.hint === 'multiple' ? t('r_multiple') : f.hint === 'code43' ? t('r_code43', f.port || 'COM') : f.hint === 'not_seen' ? t('r_not_seen') : t('r_replug');
   const waited = f.stage === 'waiting' && f.startedAt ? `<p class="m-sub">${t('r_waited', Math.max(0, Math.round((Date.now() - Date.parse(f.startedAt)) / 1000)), 150)}</p>` : '';
   const idx = Math.max(0, RESTORE_STAGES.indexOf(f.stage));
-  const measured = f.stage === 'backup' || (kind === 'restore' && ['writing', 'verifying'].includes(f.stage));
+  const measured = f.stage === 'backup' || (kind === 'restore' && ['downloading', 'writing', 'verifying'].includes(f.stage));
   const bar = f.stage === 'waiting' || (kind === 'backup' && f.stage === 'verifying')
     ? `<div class="big-progress indeterminate"><i></i></div>`
     : `<div class="big-progress"><i data-w="${measured ? f.percent : Math.round((idx / RESTORE_STAGES.length) * 100)}"></i></div>`;
@@ -917,14 +1008,18 @@ function updateRestore() {
   }
   const full = $('#restore-full');
   if (full) full.disabled = S.server.flash.active;
+  const variant = $('#restore-variant');
+  if (variant) variant.disabled = S.server.flash.active;
 }
 
 async function startRestore() {
   try {
     const full = $('#restore-full');
     if (full) S.restore.full = full.checked;
+    const variant = $('#restore-variant');
+    if (variant) S.restore.variant = variant.value;
     S.restore.confirm = false;
-    await api('restore/start', { fullBackup: S.restore.full });
+    await api('restore/start', { fullBackup: S.restore.full, variant: S.restore.variant || '' });
     await poll(true);
   } catch (e) { showError(e); }
 }
@@ -1072,15 +1167,66 @@ function renderSettings() {
       <h2>${t('s_language')}</h2>
       <div class="segmented mt10">${[['auto', t('lang_auto')], ['zh', '中文'], ['en', 'English']].map(([k, label]) => `<button class="${st.language === k ? 'active' : ''}" data-action="set-lang" data-lang="${k}">${label}</button>`).join('')}</div>
     </section>
+    <section class="panel">
+      <h2>${t('s_region')}</h2><p>${t('s_region_sub')}</p>
+      <div class="segmented">${[['https://ai-passport.folotoy.cn', t('region_cn')], ['https://ai-passport.folotoy.com', t('region_global')]].map(([origin, label]) => `<button class="${(st.origin || 'https://ai-passport.folotoy.cn') === origin ? 'active' : ''}" data-action="set-origin" data-origin="${origin}" ${st.sync.running || st.flash.active ? 'disabled' : ''}>${label}</button>`).join('')}</div>
+    </section>
     ${S.advanced ? batchPanel() : ''}
     <section class="panel">
       <h2>${t('s_about')}</h2>
       <dl class="kv">
         <dt>${t('version')}</dt><dd class="version-tap" data-action="version-tap">${esc(st.version)}</dd>
         <dt>${t('worker')}</dt><dd>${st.worker ? t('worker_ok') : t('worker_missing')}</dd>
-        <dt>${t('source')}</dt><dd>ai-passport.folotoy.cn</dd>
+        <dt>${t('source')}</dt><dd>${esc((st.origin || 'https://ai-passport.folotoy.cn').replace(/^https?:\/\//, ''))}</dd>
       </dl>
+      ${appUpdateBlock()}
     </section>
+  </div>`;
+}
+
+async function checkAppUpdate(silent = false) {
+  if (S.appUpdate.checking) return;
+  S.appUpdate.checking = true;
+  if (!silent) { S.appUpdate.error = ''; render(); }
+  try {
+    const data = await api('app-update');
+    S.appUpdate = { checking: false, checked: true, data, error: '' };
+    if (!silent && !data.available) toast(t('app_update_latest'));
+  } catch (e) {
+    S.appUpdate = { checking: false, checked: true, data: S.appUpdate.data, error: silent ? '' : t('app_update_err') };
+    if (!silent) toast(t('app_update_err'), true);
+  }
+  renderTop();
+  const r = parseRoute();
+  if (r.name === 'settings' || r.name === 'me') render();
+}
+
+function appUpdateSummary(up) {
+  if (!up) return '';
+  return lang === 'en' ? (up.summaryEn || up.summaryZh || '') : (up.summaryZh || up.summaryEn || '');
+}
+
+function appUpdateBanner() {
+  const up = S.appUpdate.data;
+  if (!up || !up.available) return '';
+  const summary = appUpdateSummary(up);
+  return `<section class="panel update-banner"><div class="row"><div><b>${esc(t('app_update_found', up.latestVersion))}</b>${summary ? `<p class="m-sub">${esc(summary)}</p>` : ''}</div>
+    <div class="buttons">${up.downloadUrl ? `<button class="btn primary small" data-action="open-app-update">${t('app_update_download')}</button>` : ''}${up.notesUrl ? `<button class="btn ghost small" data-action="open-app-notes">${t('app_update_notes')} ↗</button>` : ''}</div></div></section>`;
+}
+
+function appUpdateBlock() {
+  const au = S.appUpdate;
+  const up = au.data;
+  let note = '';
+  if (au.checking) note = t('app_update_checking');
+  else if (au.error) note = au.error;
+  else if (up && up.available) note = `${t('app_update_found', up.latestVersion)}${appUpdateSummary(up) ? ' · ' + appUpdateSummary(up) : ''}`;
+  else if (au.checked) note = t('app_update_latest');
+  return `<div class="buttons">
+    <button class="btn" data-action="check-app-update" ${au.checking ? 'disabled' : ''}>${t('app_update_check')}</button>
+    ${up && up.available && up.downloadUrl ? `<button class="btn primary" data-action="open-app-update">${t('app_update_download')}</button>` : ''}
+    ${up && up.available && up.notesUrl ? `<button class="btn ghost" data-action="open-app-notes">${t('app_update_notes')} ↗</button>` : ''}
+    ${note ? `<span class="inline-note">${esc(note)}</span>` : ''}
   </div>`;
 }
 
@@ -1116,6 +1262,7 @@ async function startSync() {
 const actions = {
   'cat': el => { S.view.cat = el.dataset.cat; S.view.tab = 'all'; location.hash = libraryHash(); },
   'tab': el => { S.view.tab = el.dataset.tab; location.hash = libraryHash(); },
+  'device-filter': el => { S.view.device = el.dataset.device; location.hash = libraryHash(); },
   'sort': el => { S.view.sort = el.dataset.sort; location.hash = libraryHash(); },
   'open-play': el => { location.hash = '#/play/' + encodeURIComponent(el.dataset.slug); },
   'close-detail': () => closeDetail(),
@@ -1125,6 +1272,23 @@ const actions = {
   'rail': el => { const r = $('#rail'); if (r) r.scrollBy({ left: Number(el.dataset.dir) * r.clientWidth, behavior: 'smooth' }); },
   'toggle-lang': async () => { await setLanguage(lang === 'zh' ? 'en' : 'zh'); },
   'set-lang': async el => { await setLanguage(el.dataset.lang); },
+  'set-origin': async el => {
+    try {
+      await api('settings', { origin: el.dataset.origin });
+      toast(t('region_switched'));
+      await poll(true);
+      if (typeof refreshMe === 'function') refreshMe();
+    } catch (e) { showError(e); }
+  },
+  'check-app-update': () => checkAppUpdate(false),
+  'open-app-update': () => {
+    const u = S.appUpdate.data && S.appUpdate.data.downloadUrl;
+    if (u) api('open-update', { url: u }).catch(showError);
+  },
+  'open-app-notes': () => {
+    const u = S.appUpdate.data && S.appUpdate.data.notesUrl;
+    if (u) api('open-update', { url: u }).catch(showError);
+  },
   // Hidden settings: tap the version number 5 times within 3 seconds to show or hide them.
   'version-tap': () => {
     const now = Date.now();
@@ -1261,6 +1425,7 @@ document.addEventListener('change', ev => {
   if (ev.target.matches('[data-action="pick-port"]')) actions['pick-port'](ev.target);
   if (ev.target.matches('[data-action="flash-agree"]')) { S.flash.agree = ev.target.checked; updateModal(); }
   if (ev.target.id === 'restore-full') S.restore.full = ev.target.checked;
+  if (ev.target.id === 'restore-variant') S.restore.variant = ev.target.value;
 });
 document.addEventListener('toggle', ev => {
   if (ev.target.matches && ev.target.matches('#restore-main details.log, #backup-main details.log')) S.restore.logOpen = ev.target.open;
@@ -1341,3 +1506,4 @@ async function poll(forceRender) {
 
 applyRoute();
 poll(true);
+setTimeout(() => checkAppUpdate(true), 2500);

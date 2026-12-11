@@ -6,7 +6,9 @@ import (
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/FoloToy/ai-passport-desktop/pkg/esp"
 	"github.com/FoloToy/ai-passport-desktop/pkg/factory"
+	"github.com/FoloToy/ai-passport-desktop/pkg/firmware"
 )
 
 // Factory restore, ported from FoloToy-AI-Passport-Factory-Restore v1.5.2.
@@ -78,10 +81,14 @@ type restoreResult struct {
 }
 
 type restoreJob struct {
-	mode        string // "restore" or "backup" (read only)
-	firmwareDir string
-	backupRoot  string
-	fullBackup  bool
+	mode         string // "restore" or "backup" (read only)
+	firmwareDir  string
+	onlineOrigin string
+	cacheDir     string
+	variant      string
+	httpClient   *http.Client
+	backupRoot   string
+	fullBackup   bool
 	emit        func(Event)
 	cancel      <-chan struct{}
 	ctx         context.Context
@@ -144,14 +151,22 @@ func (j *restoreJob) run() (restoreResult, error) {
 	j.logPath = filepath.Join(j.backupRoot, "last-connection.log")
 	_ = os.WriteFile(j.logPath, nil, 0o644)
 	j.stage("preparing")
-	var segs []esp.Segment
+	var offlineSegs []esp.Segment
 	if j.mode == "restore" {
-		j.log("Factory firmware %s", factory.Version)
-		var err error
-		if segs, err = loadFactory(j.firmwareDir); err != nil {
-			return restoreResult{}, err
+		if j.firmwareDir != "" {
+			var err error
+			if offlineSegs, err = loadFactory(j.firmwareDir); err != nil {
+				if j.onlineOrigin == "" {
+					return restoreResult{}, err
+				}
+				j.log("Offline fallback firmware unavailable: %v", err)
+			} else if j.onlineOrigin == "" {
+				j.log("Factory firmware %s", factory.Version)
+				j.log("Factory firmware size, SHA-256 and cardid layout checked")
+			}
+		} else if j.onlineOrigin == "" {
+			return restoreResult{}, coded("firmware", "Factory firmware directory not set")
 		}
-		j.log("Factory firmware size, SHA-256 and cardid layout checked")
 	} else {
 		j.log("Firmware backup (read only; nothing is written to the device)")
 	}
@@ -174,7 +189,7 @@ func (j *restoreJob) run() (restoreResult, error) {
 	if j.mode == "backup" {
 		return j.backup(d)
 	}
-	return j.restore(d, segs)
+	return j.restore(d, offlineSegs)
 }
 
 func (j *restoreJob) open(port, mode string, attempts int) (Device, error) {
@@ -245,7 +260,61 @@ func (j *restoreJob) free(dir string) uint64 {
 	return n
 }
 
-func (j *restoreJob) restore(d Device, segs []esp.Segment) (restoreResult, error) {
+func (j *restoreJob) resolveRestoreFirmware(mac string, offlineSegs []esp.Segment) ([]esp.Segment, string, error) {
+	if j.onlineOrigin == "" {
+		return offlineSegs, factory.Version, nil
+	}
+	ctx := j.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sn := compactMAC(mac)
+	explicit := factory.Variant(strings.TrimSpace(j.variant))
+	product := ""
+	var target factory.Variant
+	if explicit != "" && explicit != "auto" {
+		if !explicit.Valid() {
+			return nil, "", coded("firmware", "Unsupported firmware edition: %s", j.variant)
+		}
+		target = explicit
+		j.log("Selected default firmware edition: %s", target)
+	} else {
+		product = factory.LookupProduct(ctx, j.httpClient, j.onlineOrigin, "", sn)
+		if product == "jd" {
+			return nil, "", coded("jd", "JD edition AI Passport requires the dedicated JD restore page on the community website")
+		}
+		target = factory.ResolveVariant(product, factory.IsIntlOrigin(j.onlineOrigin))
+		j.log("Detected device edition %q -> firmware variant %s", product, target)
+	}
+
+	if err := j.checkCancel(); err != nil {
+		return nil, "", err
+	}
+	j.stage("downloading")
+	j.emit(Event{Type: "progress", Percent: 0})
+	img, err := factory.Download(ctx, j.httpClient, j.onlineOrigin, target, j.cacheDir, func(done, total int64) {
+		if total > 0 {
+			j.emit(Event{Type: "progress", Percent: int(done * 100 / total)})
+		}
+	})
+	if err == nil {
+		label := fmt.Sprintf("%s %s", img.Variant, img.Version)
+		j.log("Downloaded and verified official default firmware %s (%d segments)", label, len(img.Segments))
+		return img.Segments, label, nil
+	}
+	// Offline fallback: when Standard CN is selected/resolved and bundled offline firmware is available,
+	// fall back cleanly on network failures. Never flash Standard CN over a confirmed Motion/TRAE device.
+	if errors.Is(err, factory.ErrNetwork) && target == factory.VariantStandardCN && len(offlineSegs) > 0 {
+		j.log("Online firmware download unavailable (%v); falling back to bundled offline %s", err, factory.Version)
+		return offlineSegs, factory.Version, nil
+	}
+	if errors.Is(err, factory.ErrNetwork) {
+		return nil, "", coded("network", "Could not download %s default firmware: %v", target, err)
+	}
+	return nil, "", coded("firmware", "%v", err)
+}
+
+func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult, error) {
 	chip, mac, err := j.identify(d)
 	if err != nil {
 		return restoreResult{}, err
@@ -274,6 +343,11 @@ func (j *restoreJob) restore(d Device, segs []esp.Segment) (restoreResult, error
 	j.emit(Event{Type: "identified", Chip: chip, MAC: mac, Flash: esp.SizeName(size)})
 	j.log("8 MB flash confirmed")
 
+	segs, fwLabel, err := j.resolveRestoreFirmware(mac, offlineSegs)
+	if err != nil {
+		return restoreResult{}, err
+	}
+
 	if err = j.checkCancel(); err != nil {
 		return restoreResult{}, err
 	}
@@ -291,6 +365,17 @@ func (j *restoreJob) restore(d Device, segs []esp.Segment) (restoreResult, error
 	cardidHash := hex.EncodeToString(cardidSum[:])
 	status := cardIDStatus(cardid)
 	j.log("cardid SHA-256 %s, status %s", cardidHash, status)
+
+	// If cardid at 0x356000 is missing valid NVS identity (e.g. a >3.27 MiB play previously
+	// vaulted it into id_vault @ 0x6B4000), recover it from id_vault automatically.
+	var vaultRecover []byte
+	if status != "keys" && firmware.ReadCardID(cardid) == nil {
+		if vb, verr := d.Read(firmware.IDVaultStart, firmware.IDVaultSize, nil); verr == nil && len(vb) == firmware.IDVaultSize && firmware.ReadCardID(vb) != nil {
+			vaultRecover = vb
+			_ = os.WriteFile(filepath.Join(session, "cardid-vault-before.bin"), vb, 0o644)
+			j.log("Found valid vaulted device identity at 0x6B4000; will restore to 0x356000")
+		}
+	}
 
 	full := false
 	if j.fullBackup {
@@ -312,7 +397,7 @@ func (j *restoreJob) restore(d Device, segs []esp.Segment) (restoreResult, error
 	}
 	j.writeStarted = true
 	j.stage("writing")
-	j.log("Writing the four factory segments (no erase_flash, cardid untouched)")
+	j.log("Writing %d default firmware segments (no erase_flash, cardid untouched)", len(segs))
 	if err = d.Write(segs, percent(j.emit)); err != nil {
 		return restoreResult{}, j.fail("write", err)
 	}
@@ -323,6 +408,20 @@ func (j *restoreJob) restore(d Device, segs []esp.Segment) (restoreResult, error
 	}
 
 	j.stage("cardid")
+	if len(vaultRecover) == CardIDSize {
+		j.log("Restoring vaulted device identity from 0x6B4000 to 0x356000")
+		restoreSeg := []esp.Segment{{Offset: CardIDOffset, Data: vaultRecover}}
+		if err = d.Write(restoreSeg, nil); err != nil {
+			return restoreResult{}, j.fail("restore cardid", err)
+		}
+		if err = verify(d, restoreSeg); err != nil {
+			return restoreResult{}, j.fail("verify cardid", err)
+		}
+		cardid = vaultRecover
+		s := sha256.Sum256(cardid)
+		cardidHash = hex.EncodeToString(s[:])
+		status = cardIDStatus(cardid)
+	}
 	after, err := j.readTo(d, CardIDOffset, CardIDSize, filepath.Join(session, "cardid-after.bin"))
 	if err != nil {
 		return restoreResult{}, err
@@ -330,11 +429,11 @@ func (j *restoreJob) restore(d Device, segs []esp.Segment) (restoreResult, error
 	if !bytes.Equal(after, cardid) {
 		return restoreResult{}, coded("cardid_changed", "cardid changed during the restore; stop using this device and contact FoloToy")
 	}
-	j.log("cardid is byte-for-byte unchanged")
+	j.log("cardid verified")
 
 	report := []string{
 		"tool=AI Passport factory restore",
-		"factory_firmware=" + factory.Version,
+		"factory_firmware=" + fwLabel,
 		"time=" + time.Now().Format("2006-01-02T15:04:05"),
 		"port=" + j.port,
 		"chip=esp32c3",
@@ -357,7 +456,7 @@ func (j *restoreJob) restore(d Device, segs []esp.Segment) (restoreResult, error
 	if !restarted {
 		j.log("Firmware verified, but the device did not restart by itself; unplug and replug USB")
 	}
-	j.log("Factory restore finished: firmware verified, cardid unchanged")
+	j.log("Factory restore finished: firmware verified, cardid intact")
 	return restoreResult{MAC: mac, Session: session, CardID: status, Restarted: restarted}, nil
 }
 

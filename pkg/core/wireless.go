@@ -12,17 +12,23 @@ import (
 // WirelessPlan is what the Play Installer needs to install a play over Wi-Fi:
 // the device downloads URL itself and checks it against Size and SHA256.
 type WirelessPlan struct {
-	URL       string `json:"url"`
-	Size      int64  `json:"size"`
-	SHA256    string `json:"sha256"`
-	AppOffset int    `json:"appOffset"`
+	URL           string `json:"url"`
+	Size          int64  `json:"size"`
+	SHA256        string `json:"sha256"`
+	AppOffset     int    `json:"appOffset"`
+	VaultIdentity bool   `json:"vaultIdentity,omitempty"`
 }
 
-// PlanWireless checks a downloaded play for the Play Installer (the same checks the
-// installer runs, see firmware.InspectRecovery) and returns where the device should
-// download it from. Error codes: not_ready, no_firmware, wireless_app_big,
-// wireless_space, wireless_image, checksum.
+// PlanWireless checks a downloaded play for the Play Installer with full v4.1+
+// capabilities (id_vault and Relocator v2 enabled). Error codes: not_ready,
+// no_firmware, wireless_app_big, wireless_space, wireless_image, checksum.
 func (c *Core) PlanWireless(slug string) (WirelessPlan, error) {
+	return c.PlanWirelessWithCaps(slug, true, true)
+}
+
+// PlanWirelessWithCaps checks a downloaded play for the Play Installer honoring
+// the connected device's capability flags (allowIDVault, allowRelocatorV2).
+func (c *Core) PlanWirelessWithCaps(slug string, allowIDVault, allowRelocatorV2 bool) (WirelessPlan, error) {
 	if _, err := c.Play(slug); err != nil {
 		return WirelessPlan{}, fail("other", err)
 	}
@@ -44,7 +50,7 @@ func (c *Core) PlanWireless(slug string) (WirelessPlan, error) {
 	if err != nil {
 		return WirelessPlan{}, fail("not_ready", err)
 	}
-	ins, err := firmware.InspectRecovery(b, sha)
+	ins, err := firmware.InspectRecoveryWithCaps(b, sha, allowIDVault, allowRelocatorV2)
 	if err != nil {
 		var fe *firmware.FitError
 		if errors.As(err, &fe) {
@@ -59,5 +65,11 @@ func (c *Core) PlanWireless(slug string) (WirelessPlan, error) {
 		}
 		return WirelessPlan{}, fail("wireless_image", err)
 	}
-	return WirelessPlan{URL: url, Size: size, SHA256: ins.SHA256, AppOffset: ins.AppOffset}, nil
+	return WirelessPlan{
+		URL:           url,
+		Size:          size,
+		SHA256:        ins.SHA256,
+		AppOffset:     ins.AppOffset,
+		VaultIdentity: ins.VaultIdentity,
+	}, nil
 }

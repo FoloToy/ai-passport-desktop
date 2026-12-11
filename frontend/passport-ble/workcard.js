@@ -14,7 +14,8 @@ export const NOTIFY = '54524145-4341-5244-0000-000000000011';
 export const IDENTITY = '54524145-4341-5244-0000-000000000012';
 
 export const VERSION = 0x01;
-export const TYPE_FRAME = 0x00, TYPE_CONFIG = 0x01, TYPE_IMAGE = 0x02, TYPE_SCORE = 0x03;
+export const TYPE_FRAME = 0x00, TYPE_CONFIG = 0x01, TYPE_IMAGE = 0x02, TYPE_SCORE = 0x03, TYPE_CONTROL = 0x07;
+export const CONTROL_ENTER_INSTALLER = 0x01;
 export const STATUS_ACK = 0x00, STATUS_DONE = 0x01, STATUS_UNSUPPORTED = 0x18;
 export const MAX_PAYLOAD = 256, STREAM_CHUNK = 220;
 
@@ -32,7 +33,7 @@ function statusText(status) {
 const hex2 = n => n.toString(16).padStart(2, '0');
 
 export function message(type, status) {
-  const what = ({ 0: tr('传输', 'Transfer'), 1: tr('资料同步', 'Profile sync'), 2: tr('图片', 'Image'), 3: tr('开机音乐', 'Startup music') })[type] ?? tr(`类型 0x${hex2(type)}`, `Type 0x${hex2(type)}`);
+  const what = ({ 0: tr('传输', 'Transfer'), 1: tr('资料同步', 'Profile sync'), 2: tr('图片', 'Image'), 3: tr('开机音乐', 'Startup music'), 7: tr('设备控制', 'Device control') })[type] ?? tr(`类型 0x${hex2(type)}`, `Type 0x${hex2(type)}`);
   const why = statusText(status) ?? tr(`状态 0x${hex2(status)}`, `status 0x${hex2(status)}`);
   return tr(`${what}失败：${why}`, `${what} failed: ${why}`);
 }
@@ -147,6 +148,11 @@ export class WorkCardClient {
   /** RTTTL boot music (≤1024 bytes). The score "a:" clears it. */
   sendScore(rtttl, onProgress) {
     return this.exchange(TYPE_SCORE, streamFrames(TYPE_SCORE, utf8(rtttl.trim())), 30000, onProgress);
+  }
+
+  /** Asks firmware supporting TYPE_CONTROL=0x07/0x01 to reboot into Recovery install mode. */
+  requestEnterInstaller() {
+    return this.exchange(TYPE_CONTROL, [frame(TYPE_CONTROL, bytes(CONTROL_ENTER_INSTALLER))], 6000);
   }
 
   /** Writes `frames` and waits for DONE on `type` (or a frame-layer error). One exchange at a time. */

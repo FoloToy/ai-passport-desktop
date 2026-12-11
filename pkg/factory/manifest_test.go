@@ -1,0 +1,167 @@
+package factory
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestNormalizeAndReadProduct(t *testing.T) {
+	cases := map[string]string{
+		"ai-passport-motion": "motion",
+		"motion_passport":    "motion",
+		"jd-passport":        "jd",
+		"trae-card":          "trae",
+		"TRAE":               "trae",
+		"ai-passport":        "standard",
+		"":                   "unknown",
+	}
+	for in, want := range cases {
+		if got := NormalizeProduct(in); got != want {
+			t.Errorf("NormalizeProduct(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := NormalizeProduct(ReadProductValue([]byte(`{"landing_kind":"ai-passport-motion","product_type":"plush"}`))); got != "motion" {
+		t.Fatalf("landing_kind priority failed: %q", got)
+	}
+	if got := NormalizeProduct(ReadProductValue([]byte(`{"data":{"device":{"product_key":"trae-card"}}}`))); got != "trae" {
+		t.Fatalf("nested product_key failed: %q", got)
+	}
+}
+
+func TestLookupProductLandingFirstThenFallback(t *testing.T) {
+	landingHit := false
+	landingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/devices/landing" {
+			landingHit = true
+			_, _ = w.Write([]byte(`{"landing_kind":"ai-passport-motion"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer landingSrv.Close()
+
+	got := LookupProduct(context.Background(), landingSrv.Client(), landingSrv.URL, "http://127.0.0.1:1", "4C:11:AE:32:62:34")
+	if !landingHit || got != "motion" {
+		t.Fatalf("landingHit=%v got=%q", landingHit, got)
+	}
+
+	// Fallback to legacy API when landing returns 404.
+	legacySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/toys/sn/4c11ae326234/product" {
+			_, _ = w.Write([]byte(`{"data":{"is_trae":true}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer legacySrv.Close()
+	failLanding := httptest.NewServer(http.NotFoundHandler())
+	defer failLanding.Close()
+
+	got = LookupProduct(context.Background(), legacySrv.Client(), failLanding.URL, legacySrv.URL, "4c11ae326234")
+	if got != "trae" {
+		t.Fatalf("fallback got=%q, want trae", got)
+	}
+}
+
+func TestResolveVariantAndIntlOrigin(t *testing.T) {
+	if !IsIntlOrigin("https://ai-passport.folotoy.com") || IsIntlOrigin("https://ai-passport.folotoy.cn") {
+		t.Fatal("IsIntlOrigin mismatch")
+	}
+	if ResolveVariant("motion", false) != VariantMotionCN || ResolveVariant("motion", true) != VariantMotionIntl {
+		t.Fatal("motion resolve mismatch")
+	}
+	if ResolveVariant("standard", false) != VariantStandardCN || ResolveVariant("standard", true) != VariantStandardIntl {
+		t.Fatal("standard resolve mismatch")
+	}
+	if ResolveVariant("trae", true) != VariantTrae {
+		t.Fatal("trae resolve mismatch")
+	}
+}
+
+func makePartitionTable(entries [][3]any) []byte {
+	out := bytes.Repeat([]byte{0xFF}, 3072)
+	for i, e := range entries {
+		base := i * 32
+		out[base], out[base+1] = 0xAA, 0x50
+		binary.LittleEndian.PutUint32(out[base+4:], uint32(e[1].(int)))
+		binary.LittleEndian.PutUint32(out[base+8:], uint32(e[2].(int)))
+		for k := 12; k < 32; k++ {
+			out[base+k] = 0
+		}
+		copy(out[base+12:base+28], e[0].(string))
+	}
+	return out
+}
+
+func TestDownloadMotionManifestAndCache(t *testing.T) {
+	boot := append([]byte{0xE9}, make([]byte, 255)...)
+	table := makePartitionTable([][3]any{
+		{"factory", factoryAppOffset, 3145728},
+		{"legacy_cardid", CardIDOffset, CardIDSize},
+		{"netcfg", netcfgOffset, netcfgSize},
+		{"recovery", installerOffset, installerSize},
+	})
+	app := append([]byte{0xE9}, make([]byte, 1023)...)
+	inst := append([]byte{0xE9}, make([]byte, 511)...)
+	blobs := map[string][]byte{
+		"bootloader.bin":              boot,
+		"partition-table.bin":         table,
+		"AI-PASSPORT-Offline.bin":     app,
+		"Passport-Play-Installer.bin": inst,
+	}
+	addrs := Addresses(VariantMotionCN)
+	var files []manifestFile
+	for name, b := range blobs {
+		sum := sha256.Sum256(b)
+		files = append(files, manifestFile{
+			Name: name, Address: addrs[name], Size: len(b), SHA256: hex.EncodeToString(sum[:]),
+		})
+	}
+	manBytes, _ := json.Marshal(manifestDoc{
+		Version:         "0.9.0",
+		FirmwareCommit:  "abc1234",
+		ProductKey:      "folotoy",
+		HardwareVersion: "v1.0.0",
+		Files:           files,
+	})
+	fetches := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/assets/firmwares/ai-passport-motion-cn/manifest.json" {
+			_, _ = w.Write(manBytes)
+			return
+		}
+		for name, b := range blobs {
+			if r.URL.Path == "/assets/firmwares/ai-passport-motion-cn/"+name {
+				fetches++
+				_, _ = w.Write(b)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	img, err := Download(context.Background(), srv.Client(), srv.URL, VariantMotionCN, cacheDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Version != "0.9.0" || len(img.Segments) != 4 || fetches != 4 {
+		t.Fatalf("unexpected download: ver=%s segs=%d fetches=%d", img.Version, len(img.Segments), fetches)
+	}
+
+	// Second call hits cache for all 4 binaries!
+	if _, err := Download(context.Background(), srv.Client(), srv.URL, VariantMotionCN, cacheDir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fetches != 4 {
+		t.Fatalf("expected cache hit (4 fetches), got %d", fetches)
+	}
+}

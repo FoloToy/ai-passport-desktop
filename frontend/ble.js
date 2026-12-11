@@ -39,9 +39,14 @@ Object.assign(I18N.zh, {
   wi_done: '安装完成，设备正在重启。以后想换玩法，关机后同时按住开机键和上键进入安装模式。', wi_failed: '安装失败', wi_usb: '改用数据线安装',
   wi_busy: '正在安装，请等待完成。',
   err_ble_disconnected: '蓝牙连接已断开',
-  err_wireless_app_big: '这个玩法的程序超过 6 MB，小程序玩法安装器装不下，请用数据线安装。',
+  err_wireless_app_big: '这个玩法的程序超过 6.64 MB，小程序玩法安装器装不下，请用数据线安装。',
   err_wireless_space: '这个玩法占用的空间太大，小程序玩法安装器装不下，请用数据线安装。',
   err_wireless_image: '这个玩法不能用小程序玩法安装器安装，请用数据线安装。',
+  wi_switch_from_wc: '一键切入安装模式', wi_switching: '正在通知设备切入安装模式…',
+  wi_switch_rebooting: '设备正在重启进入安装模式，正在自动重连…',
+  wi_switch_unsupported: '这台设备当前固件暂不支持远程切入安装模式，请关机后同时按住开机键和上键进入安装界面。',
+  wi_switch_timeout: '等待设备进入安装模式超时，请确认设备屏幕上已出现安装提示后重试。',
+  pp_enter_installer: '切入安装模式', pp_enter_installer_q: '将设备重启进入无线安装模式？未同步的通行证修改不会保存。',
   /* passport */
   pp_title: '通行证', pp_slogan: '让通行证，更像你', pp_connecting: '正在连接 AI Passport', pp_keep: '请保持设备靠近电脑。',
   pp_failed: '连接没有完成', pp_missing: '未识别到通行证功能',
@@ -52,7 +57,7 @@ Object.assign(I18N.zh, {
   pp_profile: '个人信息', pp_profile_sub: '这些内容会显示在你的 AI 通行证上', pp_profile_trae: '修改 TRAE 上显示的名字',
   pp_name: '名字', pp_job: '职业', pp_intro: '个人介绍', pp_name_ph: '例如：FoloToy', pp_job_ph: '例如：设计师', pp_intro_ph: '简单介绍一下自己',
   pp_bytes: (n, m) => `${n}/${m} 字节`, pp_chars: (n, m) => `${n}/${m} 字`, pp_apply: '更新预览', pp_preview_updated: '已更新效果',
-  pp_name_long: '名字有点长，请缩短后再试', pp_profile_bad: '职业和个人介绍不能为空，职业最多 47 字节，介绍最多 28 个字符',
+  pp_name_long: '名字有点长，请缩短后再试', pp_profile_bad: '职业和个人介绍不能为空，职业最多 47 字节，介绍最多 15 个字符',
   pp_avatar: '头像', pp_avatar_sub: '96×156 像素，会自动裁剪', pp_avatar_trae: '选择一个喜欢的头像', pp_trae_n: n => `头像 ${n}`,
   pp_full: '全屏图片', pp_full_sub: '设备会整屏显示这张图片（240×320）', pp_pick: '选择图片', pp_pick_again: '换一张',
   pp_show_full: '看全屏图片', pp_show_card: '看通行证',
@@ -108,9 +113,14 @@ Object.assign(I18N.en, {
   wi_done: 'Installed. The device is restarting. To switch plays later, turn it off and hold the power and Up buttons together to enter install mode.', wi_failed: 'Install failed', wi_usb: 'Install with a USB cable instead',
   wi_busy: 'Installing. Please wait until it finishes.',
   err_ble_disconnected: 'Bluetooth disconnected',
-  err_wireless_app_big: "This play's program is over 6 MB, too big for Play Installer. Please install with a USB cable.",
-  err_wireless_space: 'This play takes up too much space for Play Installer. Please install with a USB cable.',
-  err_wireless_image: "This play can't be installed with Play Installer. Please install with a USB cable.",
+  err_wireless_app_big: "This play's app exceeds 6.64 MB, too big for Play Installer. Please install with USB.",
+  err_wireless_space: 'Not enough space for Play Installer. Please install with USB.',
+  err_wireless_image: "This play can't use Play Installer. Please install with USB.",
+  wi_switch_from_wc: 'Switch to install mode', wi_switching: 'Asking device to enter install mode…',
+  wi_switch_rebooting: 'Device is rebooting into install mode, reconnecting…',
+  wi_switch_unsupported: "This firmware doesn't support remote install mode yet. Turn it off and hold power + Up to enter install mode.",
+  wi_switch_timeout: 'Timed out waiting for install mode. Make sure the install screen is shown and try again.',
+  pp_enter_installer: 'Enter install mode', pp_enter_installer_q: 'Reboot this device into wireless install mode? Unsynced Passport edits will be lost.',
   pp_title: 'Passport', pp_slogan: 'Make your passport more you', pp_connecting: 'Connecting to AI Passport', pp_keep: 'Keep the device close to the computer.',
   pp_failed: "Connection didn't finish", pp_missing: 'Passport features not found',
   pp_missing_sub: "Another play may be running, or Bluetooth hasn't finished loading. Try reconnecting, or restore the default play with a USB cable first.",
@@ -120,7 +130,7 @@ Object.assign(I18N.en, {
   pp_profile: 'Profile', pp_profile_sub: 'This shows on your AI Passport', pp_profile_trae: 'Change the name shown on TRAE',
   pp_name: 'Name', pp_job: 'Job title', pp_intro: 'Intro', pp_name_ph: 'e.g. FoloToy', pp_job_ph: 'e.g. Designer', pp_intro_ph: 'Say a little about yourself',
   pp_bytes: (n, m) => `${n}/${m} bytes`, pp_chars: (n, m) => `${n}/${m} characters`, pp_apply: 'Update preview', pp_preview_updated: 'Preview updated',
-  pp_name_long: 'The name is a bit long. Please shorten it', pp_profile_bad: "Job title and intro can't be empty. Job title up to 47 bytes, intro up to 28 characters",
+  pp_name_long: 'The name is a bit long. Please shorten it', pp_profile_bad: "Job title and intro can't be empty. Job title up to 47 bytes, intro up to 15 characters",
   pp_avatar: 'Avatar', pp_avatar_sub: '96×156 pixels, cropped for you', pp_avatar_trae: 'Pick an avatar you like', pp_trae_n: n => `Avatar ${n}`,
   pp_full: 'Full-screen picture', pp_full_sub: 'The device shows this picture full screen (240×320)', pp_pick: 'Choose picture', pp_pick_again: 'Choose another',
   pp_show_full: 'Show full-screen picture', pp_show_card: 'Show passport',
@@ -161,7 +171,7 @@ const BL = {
   charset: null,
 };
 
-const PP = { NAME: 47, TITLE: 47, INTRO_CHARS: 28, INTRO_BYTES: 84, SCORE: 1024, MAX_IMG: 124 * 1024, FULL_TARGET: 28 * 1024,
+const PP = { NAME: 47, TITLE: 47, INTRO_CHARS: 15, INTRO_BYTES: 45, SCORE: 1024, MAX_IMG: 124 * 1024, FULL_TARGET: 28 * 1024,
   SCORE_DEFAULT: 'passport:d=4,o=5,b=120:c,e,g,c6', INTRO_DEFAULT: '探索 AI 的无限可能' };
 const TRAE_AVATARS = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `avatar-0${n}`);
 const utf8len = s => new TextEncoder().encode(s).length;
@@ -356,7 +366,7 @@ function bleSavedRows() {
   return bleSaved().map(d => {
     const near = BL.list.some(x => x.id === d.id);
     const bits = [t('mode_' + d.mode), d.sn ? t('pp_sn', d.sn.toUpperCase()) : '', d.wifi ? t('dev_wifi', d.wifi) : '', d.play ? t('dev_last_play', pick(d.play)) : ''].filter(Boolean);
-    return `<div class="list-row static"><span><b>${esc(d.name)}</b><small>${bits.map(esc).join(' · ')}</small></span>
+    return `<div class="list-row static"><span class="dev-row-icon">${deviceIconSvg(20, near)}</span><span><b>${esc(d.name)}</b><small>${bits.map(esc).join(' · ')}</small></span>
       <span class="pill-s ${near ? 'green' : 'grey'}">${near ? t('ble_nearby_pill') : t('ble_not_nearby')}</span>
       <button class="btn small" data-action="ble-open-saved" data-id="${esc(d.id)}" data-mode="${d.mode}">${t('ble_connect')}</button>
       <button class="btn ghost small" data-action="ble-forget" data-id="${esc(d.id)}">${t('dev_remove')}</button></div>`;
@@ -500,6 +510,59 @@ function wirelessOpen(slug) {
   if (instWifiReady()) wirelessCheck();
 }
 
+async function instSwitchFromWorkCard(id, expectedSn) {
+  if (instInstalling()) return;
+  const name = bleDeviceName(id);
+  const advName = bleAdvertName(id);
+  const inst = { id, name, connecting: true, connected: false, info: null, status: null, error: '', message: t('wi_switching'), client: null, conn: null };
+  BL.inst = inst;
+  bleChanged();
+  let sn = (expectedSn || '').toLowerCase();
+  try {
+    const c = await bleConnect(id, 'workcard');
+    BL.inst = inst;
+    const wc = new PB.workcard.WorkCardClient(c);
+    try {
+      const ident = await wc.connect(advName);
+      if (ident && ident.sn) sn = ident.sn.toLowerCase();
+      await wc.requestEnterInstaller();
+    } finally {
+      c.close();
+      if (BL.conn === c) BL.conn = null;
+    }
+  } catch (e) {
+    const msg = (e && e.code === 'workcard_status' && e.status === 0x18) ? t('wi_switch_unsupported') : bleMsg(e);
+    if (BL.inst === inst) { Object.assign(inst, { connecting: false, connected: false, message: '', error: msg }); bleChanged(); }
+    return;
+  }
+  if (BL.inst !== inst) return;
+  inst.message = t('wi_switch_rebooting');
+  bleChanged();
+  await new Promise(r => setTimeout(r, 1500));
+  if (BL.inst !== inst) return;
+  try { await PB.bridge.stopScan(); } catch { /* ignore */ }
+  try { await PB.bridge.scan(20); } catch { /* ignore */ }
+  const deadline = Date.now() + 18000;
+  let found = null;
+  while (Date.now() < deadline && BL.inst === inst) {
+    try {
+      const r = await PB.bridge.devices();
+      const devs = (r.devices || []).map(bleClassify).filter(Boolean);
+      BL.list = devs;
+      found = devs.find(d => d.mode === 'installer' && (!sn || (d.sn && d.sn.toLowerCase() === sn)));
+      if (found) break;
+    } catch { /* retry */ }
+    await new Promise(r => setTimeout(r, 700));
+  }
+  if (BL.inst !== inst) return;
+  if (!found) {
+    Object.assign(inst, { connecting: false, connected: false, message: '', error: t('wi_switch_timeout') });
+    bleChanged();
+    return;
+  }
+  await instConnect(found.id);
+}
+
 /** Downloads the firmware if needed, then asks the app whether the installer can take it. */
 async function wirelessCheck() {
   const wi = BL.wi;
@@ -527,7 +590,9 @@ async function wirelessCheck() {
       refreshReady();
     }
     wi.fetching = false;
-    wi.plan = await api('wireless/plan', { slug: p.slug });
+    const info = BL.inst && BL.inst.info;
+    const caps = info ? { allowIdVault: !!info.supportsIdVault, allowRelocatorV2: !!info.supportsRelocatorV2 } : {};
+    wi.plan = await api('wireless/plan', { slug: p.slug, ...caps });
   } catch (e) {
     wi.planError = e.code ? errText(e.code, e.message) + (e.code === 'wireless_image' ? ` (${e.message})` : '') : bleMsg(e);
   }
@@ -589,8 +654,11 @@ function wirelessBody() {
       <div class="progress-meta"><span>${esc(inst ? inst.name : '')}</span><span>${pct}%</span></div><div class="notice">${t('wi_keep')}</div>`;
   }
   if (!inst || (!inst.connected && !inst.connecting)) {
-    const list = BL.list.filter(d => d.mode === 'installer');
-    const rows = list.length ? list.map(d => `<button class="list-row" data-action="wi-connect" data-id="${esc(d.id)}"><span><b>${esc(d.label)}</b><small>${d.rssi} dBm</small></span>${modePill('installer')}<i>›</i></button>`).join('')
+    const installers = BL.list.filter(d => d.mode === 'installer');
+    const workcards = BL.list.filter(d => d.mode === 'workcard');
+    const instRows = installers.map(d => `<button class="list-row" data-action="wi-connect" data-id="${esc(d.id)}"><span><b>${esc(d.label)}</b><small>${d.rssi} dBm</small></span>${modePill('installer')}<i>›</i></button>`).join('');
+    const wcRows = workcards.map(d => `<button class="list-row" data-action="wi-switch-workcard" data-id="${esc(d.id)}" data-sn="${esc(d.sn || '')}"><span><b>${esc(d.label)}</b><small>${t('wi_switch_from_wc')} · ${d.rssi} dBm</small></span>${modePill('workcard')}<i>›</i></button>`).join('');
+    const rows = (instRows || wcRows) ? instRows + wcRows
       : `<div class="searching">${BL.scanning ? `<span class="spinner"></span>${t('wi_searching')}` : t('wi_none')}</div>`;
     return `${head}<p class="m-sub"><b>${t('wi_steps')}</b></p>
       <ol class="ble-howto"><li><b>${t('wi_step1')}</b><small>${t('wi_step1_sub')} · <button class="link" data-action="wi-installer">${t('wi_installer_usb')}</button></small></li>
@@ -601,7 +669,7 @@ function wirelessBody() {
   }
   const device = `<div class="row ble-dev-line"><span>${esc(inst.name)}${inst.info ? ` · ${esc(t('pp_sn', inst.info.sn.toUpperCase()))}` : ''}</span>
     ${inst.connecting ? `<span class="pill-s grey">${t('inst_connecting')}</span>` : `<button class="btn ghost small" data-action="wi-change">${t('wi_change')}</button>`}</div>`;
-  if (inst.connecting) return `${head}${device}<div class="searching"><span class="spinner"></span>${t('pp_connecting')}</div>`;
+  if (inst.connecting) return `${head}${device}<div class="searching"><span class="spinner"></span>${esc(inst.message || t('pp_connecting'))}</div>`;
   if (!instWifiReady()) {
     return `${head}${device}<p class="m-sub"><b>${t('wi_connect_wifi')}</b></p>${wifiPicker('inst')}
       <div class="modal-foot inline">${close}</div>`;
@@ -874,7 +942,8 @@ function passportPage() {
   const settings = `<section class="panel"><h2>${t('pp_settings')}</h2><p>${t('pp_settings_sub')}</p>
     <div class="pp-grid"><label class="pp-field"><span>${t('pp_sleep')}</span><input class="field" id="pp-sleep" data-bind="sleep" inputmode="numeric" value="${esc(pass.sleep)}"><small class="muted">${t('pp_sleep_hint')}</small></label>
     <label class="pp-field"><span>${t('pp_volume')}</span><input class="field" id="pp-volume" data-bind="volume" inputmode="numeric" value="${esc(pass.volume)}"><small class="muted">${t('pp_volume_hint')}</small></label></div>
-    <div class="buttons"><button class="btn" data-action="pp-settings" ${busy ? 'disabled' : ''}>${pass.transfer === 'settings' ? t('pp_saving') : t('pp_save')}</button></div></section>`;
+    <div class="buttons"><button class="btn" data-action="pp-settings" ${busy ? 'disabled' : ''}>${pass.transfer === 'settings' ? t('pp_saving') : t('pp_save')}</button>
+    <button class="btn ghost" data-action="pp-enter-installer" ${busy ? 'disabled' : ''}>${t('pp_enter_installer')}</button></div></section>`;
   return `${top}<div class="pp-layout">
     <div class="pp-side"><section class="panel"><h2>${t('pp_preview')}</h2>${passPreview(pass)}${syncBar}</section></div>
     <div class="pp-main">${profile}${avatar}${full}<h3 class="pp-sep">${t('pp_separate')}</h3>${music}${settings}</div></div>`;
@@ -1149,6 +1218,7 @@ Object.assign(actions, {
   'wifi-join': el => wifiJoin(el.dataset.kind),
   'wireless-open': el => wirelessOpen(el.dataset.slug),
   'wi-connect': el => instConnect(el.dataset.id),
+  'wi-switch-workcard': el => instSwitchFromWorkCard(el.dataset.id, el.dataset.sn),
   'wi-change': () => { if (instInstalling()) return; bleDisconnect(); BL.inst = null; if (BL.wi) Object.assign(BL.wi, { plan: null, planError: null }); bleChanged(); },
   'wi-start': () => wirelessStart(),
   'wi-retry': () => { if (BL.wi) Object.assign(BL.wi, { phase: 'idle', error: '', plan: null, planError: null }); bleChanged(); },
@@ -1164,6 +1234,23 @@ Object.assign(actions, {
   'pp-score': () => passScore(false),
   'pp-score-clear': () => passScore(true),
   'pp-settings': () => passSettings(),
+  'pp-enter-installer': async () => {
+    const pass = BL.pass;
+    if (!pass || !pass.client || pass.transfer || !confirm(t('pp_enter_installer_q'))) return;
+    pass.transfer = 'control'; bleChanged();
+    try {
+      await pass.client.requestEnterInstaller();
+      const sn = pass.sn;
+      bleDisconnect();
+      toast(t('wi_switch_rebooting'));
+      location.hash = '#/device';
+      if (sn) setTimeout(() => bleRescan(), 1500);
+    } catch (e) {
+      const msg = (e && e.code === 'workcard_status' && e.status === 0x18) ? t('wi_switch_unsupported') : bleMsg(e);
+      toast(msg, true);
+      if (BL.pass === pass) { pass.transfer = null; bleChanged(); }
+    }
+  },
   'crop-use': () => cropUse(),
   'bf-connect': el => blufiConnect(el.dataset.id),
   'bf-again': () => { BL.blufi.stage = 'wifi'; BL.blufi.error = ''; bleChanged(); },

@@ -36,15 +36,20 @@ Object.assign(I18N.zh, {
   batch_title: '展会批量下载', batch_lead: n => `下载玩法社区首页第一屏 ${n} 个玩法的固件，下载后可以离线刷机，适合展会使用。固件服务器有下载频率限制，被限流时会自动等待后继续。`,
   batch_start: '开始下载', batch_stop: '停止', batch_running: (d, n) => `正在下载 ${d} / ${n}`, batch_done: (d, n, f) => `已下载 ${d} / ${n}` + (f ? `，${f} 个失败` : ''),
   batch_wait: w => `固件服务器限流中，${w} 后继续`, batch_none: '玩法库还是空的，请先更新玩法库。',
+  r_fw_auto: '自动识别（推荐）', r_fw_standard_cn: '标准版（中国大陆）', r_fw_standard_intl: '标准版（国际）',
+  r_fw_motion_cn: '体感版 Motion（中国大陆）', r_fw_motion_intl: '体感版 Motion（国际）', r_fw_trae: 'TRAE 定制版',
+  r_fw_online: v => `在线自动匹配（离线兜底：${v}）`,
+  r_downloading: '正在下载官方默认固件', r_downloading_sub: '按设备型号自动匹配并校验官方默认固件',
+  err_jd: '京东版 AI Passport 需要专用恢复方式，请在玩法社区网站打开京东版恢复页面。',
   hidden_on: '已显示隐藏功能', hidden_off: '已隐藏',
 });
 Object.assign(I18N.en, {
   nav_device: 'Device', nav_plays: 'Plays', nav_tools: 'Tools',
-  dev_title: 'Connect device', dev_lead: 'With a USB cable you can install plays, back up the device and restore it. Over Bluetooth you can install wirelessly, set up Wi-Fi and edit the Passport.',
+  dev_title: 'Connect device', dev_lead: 'USB: install plays, back up, restore. Bluetooth: wireless install, Wi-Fi setup, Passport editor.',
   usb_title: 'USB connection', usb_connected: 'Connected', usb_unknown: 'Unknown device', usb_none: 'Not connected', usb_checking: 'Checking…',
-  usb_none_sub: 'Connect AI Passport with a USB cable that carries data.', usb_unknown_sub: "A serial port was found, but it doesn't look like an AI Passport.", usb_many: n => `${n} devices are connected. Connect one at a time.`,
-  dev_go_plays: 'Install from the community', dev_backup: 'Back up device', dev_restore: 'Restore default play', dev_local: 'Install local firmware',
-  my_devices: 'My devices', my_devices_empty: 'Devices you install, back up or restore on this computer appear here.', dev_last_play: p => `Last installed: ${p}`, dev_seen: d => `Last connected: ${d}`, dev_remove: 'Remove',
+  usb_none_sub: 'Connect AI Passport with a USB data cable.', usb_unknown_sub: "Serial port found, but it doesn't look like AI Passport.", usb_many: n => `${n} devices connected. Connect one at a time.`,
+  dev_go_plays: 'Browse Plays', dev_backup: 'Back up device', dev_restore: 'Restore default play', dev_local: 'Install local firmware',
+  my_devices: 'My devices', my_devices_empty: 'Devices you install, back up or restore appear here.', dev_last_play: p => `Last installed: ${p}`, dev_seen: d => `Last seen: ${d}`, dev_remove: 'Remove',
   help_title: "Can't find your device?",
   help_items: ['Use a USB cable that carries data (some only charge), plugged straight into the computer rather than a hub.', "A running device is usually found right away. If it isn't, hold BOOT while you plug in the cable to enter download mode.", 'Windows installs a driver the first time; wait a moment and try again. Windows 7 needs the USB serial driver first.', 'The Linux .deb sets up port access. If the app says it has no permission, unplug the device and plug it back in.', "If installing fails or the device won't start, restore the default play from Tools."],
   tools_title: 'Tools', tools_lead: 'Install, back up and restore with a USB cable. Edit the Passport and set up Wi-Fi over Bluetooth.',
@@ -72,6 +77,11 @@ Object.assign(I18N.en, {
   batch_title: 'Batch download for events', batch_lead: n => `Download the firmware of the ${n} plays on the first screen of the community so they can be installed offline, for example at a show. The firmware server limits downloads; when it does, the download waits and then continues.`,
   batch_start: 'Start download', batch_stop: 'Stop', batch_running: (d, n) => `Downloading ${d} / ${n}`, batch_done: (d, n, f) => `Downloaded ${d} / ${n}` + (f ? `, ${f} failed` : ''),
   batch_wait: w => `The firmware server is limiting downloads. Continuing in ${w}`, batch_none: 'The library is empty. Update it first.',
+  r_fw_auto: 'Auto-detect (recommended)', r_fw_standard_cn: 'Standard (CN)', r_fw_standard_intl: 'Standard (Global)',
+  r_fw_motion_cn: 'Motion Edition (CN)', r_fw_motion_intl: 'Motion Edition (Global)', r_fw_trae: 'TRAE Edition',
+  r_fw_online: v => `Auto online (offline fallback: ${v})`,
+  r_downloading: 'Downloading official firmware', r_downloading_sub: 'Matching your device edition and verifying files',
+  err_jd: 'The JD edition of AI Passport uses its own restore page on the community website.',
   hidden_on: 'Hidden feature shown', hidden_off: 'Hidden',
 });
 
@@ -99,7 +109,7 @@ function usbCard() {
     else if (ports.length) { pill = `<span class="pill-s amber">${t('usb_unknown')}</span>`; sub = t('usb_unknown_sub'); }
     else { pill = `<span class="pill-s grey">${t('usb_none')}</span>`; sub = t('usb_none_sub'); }
   }
-  return `<div class="usb-card" data-usb><div class="usb-head"><b>${t('usb_title')}</b>${pill}</div><p>${esc(sub)}</p></div>`;
+  return `<div class="usb-card" data-usb><div class="usb-head"><span class="usb-title-wrap">${deviceIconSvg(18, !!(ports && ports.some(p => p.recommended)))}<b>${t('usb_title')}</b></span>${pill}</div><p>${esc(sub)}</p></div>`;
 }
 
 function updateUsbCards() {
@@ -124,11 +134,11 @@ function rememberDevice(f) {
 /* ---------------- 设备 ---------------- */
 function renderDevice() {
   const devices = knownDevices();
-  const usbRows = devices.map(d => `<div class="list-row static"><span><b>AI Passport · ${esc(d.mac)}</b><small>${[d.flash, d.last ? t('dev_last_play', pick(d.last)) : '', t('dev_seen', new Date(d.at).toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en-US'))].filter(Boolean).map(esc).join(' · ')}</small></span><button class="btn ghost small" data-action="forget-device" data-mac="${esc(d.mac)}">${t('dev_remove')}</button></div>`).join('');
+  const usbRows = devices.map(d => `<div class="list-row static"><span class="dev-row-icon">${deviceIconSvg(20, false)}</span><span><b>AI Passport · ${esc(d.mac)}</b><small>${[d.flash, d.last ? t('dev_last_play', pick(d.last)) : '', t('dev_seen', new Date(d.at).toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en-US'))].filter(Boolean).map(esc).join(' · ')}</small></span><button class="btn ghost small" data-action="forget-device" data-mac="${esc(d.mac)}">${t('dev_remove')}</button></div>`).join('');
   const bleRows = S.server.ble ? bleSavedRows() : '';
   const rows = usbRows || bleRows ? bleRows + usbRows : `<p class="hint">${t('my_devices_empty')}</p>`;
   return `<div class="settings tools">
-    <h1>${t('dev_title')}</h1><p class="lead">${t('dev_lead')}</p>
+    <div class="device-hero"><span class="device-hero-icon">${deviceIconSvg(28, true)}</span><div><h1>${t('dev_title')}</h1><p class="lead">${t('dev_lead')}</p></div></div>
     <section class="panel">${usbCard()}
       <div class="buttons"><a class="btn primary" href="${libraryHash()}">${t('dev_go_plays')}</a><a class="btn" href="#/tools/backup">${t('dev_backup')}</a><a class="btn" href="#/tools/restore">${t('dev_restore')}</a><button class="btn ghost" data-action="tool-local">${t('dev_local')}</button></div>
     </section>
@@ -188,7 +198,15 @@ function renderToolJob(which) {
     ${main}
     <section class="panel">
       <h2>${t('r_options')}</h2><p>${t('r_safety')}</p>
-      <dl class="kv"><dt>${t('r_backup_dir')}</dt><dd class="ellipsis" title="${esc(r.backupDir || '')}">${esc(r.backupDir || '—')}</dd>${which === 'restore' ? `<dt>${t('r_fw')}</dt><dd>${esc(r.firmware || '')}</dd>` : ''}</dl>
+      <dl class="kv"><dt>${t('r_backup_dir')}</dt><dd class="ellipsis" title="${esc(r.backupDir || '')}">${esc(r.backupDir || '—')}</dd>${which === 'restore' ? `<dt>${t('r_fw')}</dt><dd>${esc(t('r_fw_online', r.firmware || ''))}</dd>` : ''}</dl>
+      ${which === 'restore' ? `<label class="pp-field mt10"><span>${t('r_fw')}</span><select class="field" id="restore-variant" ${busy ? 'disabled' : ''}>${[
+        ['', t('r_fw_auto')],
+        ['ai-passport-default', t('r_fw_standard_cn')],
+        ['ai-passport-default-intl', t('r_fw_standard_intl')],
+        ['ai-passport-motion-cn', t('r_fw_motion_cn')],
+        ['ai-passport-motion-intl', t('r_fw_motion_intl')],
+        ['trae-default', t('r_fw_trae')],
+      ].map(([v, label]) => `<option value="${v}" ${(S.restore.variant || '') === v ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>` : ''}
       ${st.native ? '' : `<div class="folder mt10">${ICON.folder}<input id="backup-input" value="${esc(r.backupDir || '')}" spellcheck="false"></div>`}
       ${which === 'restore' ? `<label class="check mt10"><input type="checkbox" id="restore-full" ${S.restore.full ? 'checked' : ''} ${busy ? 'disabled' : ''}> ${t('r_full')}</label>` : ''}
       <div class="buttons">
@@ -285,7 +303,7 @@ const BATCH_SIZE = 16;
 function firstScreenSlugs() {
   if (!S.catalog) return [];
   const saved = S.view;
-  S.view = { cat: 'all', tab: 'all', q: '', sort: 'newest' };
+  S.view = { cat: 'all', tab: 'all', device: 'all', q: '', sort: 'newest' };
   let list;
   try { list = filtered(); } finally { S.view = saved; }
   const out = [];
