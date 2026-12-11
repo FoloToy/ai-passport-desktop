@@ -9,7 +9,7 @@
 - 仓库：`FoloToy/ai-passport-desktop`（公开，MIT 许可证，见 `LICENSE`），默认分支 `main`，PR 也提到 `main`。
 - 平台：macOS（arm64 / x86_64 / universal）、Windows 10/11 x64、Linux（amd64 / arm64，Ubuntu 22.04+ / Debian 12+，`.deb` 和 `.tar.gz`）。
 - **Windows 7/8/8.1 不在这个仓库**：原生 Win32 客户端在 [ai-passport-desktop-windows7](https://github.com/FoloToy/ai-passport-desktop-windows7)，它以 Go 模块的方式引用本仓库的 `pkg/`。
-- 界面中英双语（`frontend/app.js` 里的 `I18N.zh` / `I18N.en`）。
+- 界面中英双语（`frontend/app.js` 里的 `I18N.zh` / `I18N.en`）；英文术语必须遵循跨端共享词表 [`docs/terminology.md`](docs/terminology.md)（如 玩家 → **Explorer**、可安装玩法 → **App / Apps**）。
 - 一次只操作一台设备，只支持 ESP32-C3。
 
 ## 技术栈
