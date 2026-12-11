@@ -25,9 +25,9 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/syncer"
 )
 
-var version = "0.10.0-dev"
+var version = "0.10.1-dev"
 
-const appTitle = settings.AppName
+func appTitle() string { return settings.ProductName() }
 
 func main() {
 	headless := flag.Bool("headless", false, "Serve the UI on a private loopback HTTP listener (development)")
@@ -87,7 +87,7 @@ func main() {
 	server.CheckUpdatesInBackground()
 
 	if *headless {
-		serveLoopback(server, *address, sync, func(url string) { fmt.Println(appTitle + " " + version + " " + url) })
+		serveLoopback(server, *address, sync, func(url string) { fmt.Println(appTitle() + " " + version + " " + url) })
 		<-interrupted()
 		return
 	}
@@ -155,5 +155,5 @@ func runSelfTest() {
 		fmt.Fprintln(os.Stderr, "self-test failed:", err)
 		os.Exit(1)
 	}
-	fmt.Printf(`{"passed":true,"version":%q,"chip":"ESP32-C3","stub_bytes":%d,"factory":%q}`+"\n", version, stub, factory.Version)
+	fmt.Printf(`{"passed":true,"version":%q,"edition":%q,"origin":%q,"chip":"ESP32-C3","stub_bytes":%d,"factory":%q}`+"\n", version, settings.BuildEdition, settings.DefaultOrigin(), stub, factory.Version)
 }

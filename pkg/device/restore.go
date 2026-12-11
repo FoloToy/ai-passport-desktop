@@ -89,16 +89,16 @@ type restoreJob struct {
 	httpClient   *http.Client
 	backupRoot   string
 	fullBackup   bool
-	emit        func(Event)
-	cancel      <-chan struct{}
-	ctx         context.Context
-	port        string
-	connect     Connector
-	candidates  func() ([]Candidate, error)
-	capture     func(Candidate) bool
-	hints       func() []string
-	timeout     time.Duration
-	interval    time.Duration
+	emit         func(Event)
+	cancel       <-chan struct{}
+	ctx          context.Context
+	port         string
+	connect      Connector
+	candidates   func() ([]Candidate, error)
+	capture      func(Candidate) bool
+	hints        func() []string
+	timeout      time.Duration
+	interval     time.Duration
 	// freeSpace is replaced in tests.
 	freeSpace func(string) (uint64, error)
 

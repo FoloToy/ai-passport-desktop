@@ -8,15 +8,18 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/instance"
 )
 
-// AppName is the product name on every client: window title, installer, app bundle,
+// AppName is the product name on CN clients: window title, installer, app bundle,
 // Start menu and folders. The Android app uses the same name.
 const AppName = "AI Passport"
+
+// AppNameGlobal is the product name on Global / International clients.
+const AppNameGlobal = "AI Passport Global"
 
 // legacyName is the folder name used up to desktop 0.8 and Windows 7 0.2.
 const legacyName = "AI Passport Plays"
 
 // DefaultLibraryDir is suggested on first launch.
-func DefaultLibraryDir() string { return documents(AppName) }
+func DefaultLibraryDir() string { return documents(ProductName()) }
 
 func legacyLibraryDir() string { return documents(legacyName) }
 
@@ -36,6 +39,9 @@ func StateDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
+	}
+	if IsGlobalBuild() {
+		return filepath.Join(base, "FoloToy", AppNameGlobal), nil
 	}
 	dir := filepath.Join(base, "FoloToy", AppName)
 	return dir, moveLegacy(filepath.Join(base, "FoloToy", legacyName), dir, true)
@@ -65,6 +71,9 @@ func moveLegacy(old, dir string, locked bool) error {
 // default. A library the user put somewhere else stays where it is. On failure the
 // old folder keeps being used.
 func (s *Store) MigrateLibrary() error {
+	if IsGlobalBuild() {
+		return nil
+	}
 	cur := s.Get().LibraryDir
 	old, dir := legacyLibraryDir(), DefaultLibraryDir()
 	if cur == "" || old == "" || filepath.Clean(cur) != old || exists(dir) || !exists(old) {

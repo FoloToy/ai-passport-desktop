@@ -18,48 +18,93 @@ fi
 export PATH=/opt/go-cache/go/bin:$PATH GOTOOLCHAIN=local GOMODCACHE=/gomod GOCACHE=/tmp/gocache GOFLAGS=-buildvcs=false
 cd /src
 
+edition=${EDITION:-cn}
+case "$edition" in
+  cn)
+    pkg_name=ai-passport
+    file_prefix=AI-Passport
+    display_name="AI Passport"
+    homepage="https://ai-passport.folotoy.cn/tools/desktop-app/"
+    udev_rule=60-ai-passport.rules
+    ;;
+  global)
+    pkg_name=ai-passport-global
+    file_prefix=AI-Passport-Global
+    display_name="AI Passport Global"
+    homepage="https://ai-passport.folotoy.com/tools/desktop-app/"
+    udev_rule=60-ai-passport-global.rules
+    ;;
+  *)
+    echo "EDITION must be cn or global (got: $edition)" >&2; exit 1 ;;
+esac
+
 tags=production,gtk3
 go vet -tags gtk3 ./...
 go test -tags gtk3 ./... 2>&1 | grep -v '^?' || { echo 'go test failed' >&2; exit 1; }
 
 work=$(mktemp -d)
-CGO_ENABLED=1 go build -tags "$tags" -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$work/ai-passport" .
-"$work/ai-passport" -self-test
+ldflags="-s -w -X main.version=$VERSION -X github.com/FoloToy/ai-passport-desktop/pkg/settings.BuildEdition=$edition"
+CGO_ENABLED=1 go build -tags "$tags" -trimpath -ldflags "$ldflags" -o "$work/$pkg_name" .
+selftest_out=$("$work/$pkg_name" -self-test)
+echo "$selftest_out"
+echo "$selftest_out" | grep -Fq "\"edition\":\"$edition\""
 
-name=AI-Passport-$VERSION-Linux-$ARCH
+name=$file_prefix-$VERSION-Linux-$ARCH
+
+desktop_entry=$work/$pkg_name.desktop
+if [ "$edition" = global ]; then
+  cat > "$desktop_entry" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=AI Passport Global
+Comment=Browse AI Passport apps and install them on your device (Global edition)
+Exec=ai-passport-global
+Icon=ai-passport-global
+Terminal=false
+Categories=Utility;Development;
+Keywords=AI Passport;Global;ESP32;firmware;flasher;
+StartupNotify=true
+DESKTOP
+else
+  cp scripts/linux/ai-passport.desktop "$desktop_entry"
+fi
 
 # .deb ------------------------------------------------------------------------
 root=$work/deb
-install -Dm755 "$work/ai-passport" "$root/usr/bin/ai-passport"
-install -Dm644 scripts/linux/ai-passport.desktop "$root/usr/share/applications/ai-passport.desktop"
-install -Dm644 assets/icon.png "$root/usr/share/icons/hicolor/1024x1024/apps/ai-passport.png"
-install -Dm644 scripts/linux/60-ai-passport.rules "$root/usr/lib/udev/rules.d/60-ai-passport.rules"
-doc=$root/usr/share/doc/ai-passport
+install -Dm755 "$work/$pkg_name" "$root/usr/bin/$pkg_name"
+install -Dm644 "$desktop_entry" "$root/usr/share/applications/$pkg_name.desktop"
+install -Dm644 assets/icon.png "$root/usr/share/icons/hicolor/1024x1024/apps/$pkg_name.png"
+install -Dm644 scripts/linux/60-ai-passport.rules "$root/usr/lib/udev/rules.d/$udev_rule"
+doc=$root/usr/share/doc/$pkg_name
 install -Dm644 LICENSE "$doc/copyright"
 install -Dm644 THIRD_PARTY.md "$doc/THIRD_PARTY.md"
 install -Dm644 pkg/esp/stub/LICENSE-APACHE "$doc/esp-flasher-stub/LICENSE-APACHE"
 install -Dm644 pkg/esp/stub/LICENSE-MIT "$doc/esp-flasher-stub/LICENSE-MIT"
 echo "$COMMIT" > "$doc/source-commit.txt"
 mkdir -p "$root/DEBIAN"
+replaces_lines=""
+if [ "$edition" = cn ]; then
+  replaces_lines=$'Replaces: ai-passport-plays\nConflicts: ai-passport-plays\nProvides: ai-passport-plays'
+fi
 cat > "$root/DEBIAN/control" <<CONTROL
-Package: ai-passport
+Package: $pkg_name
 Version: $VERSION
 Architecture: $ARCH
 Maintainer: FoloToy <https://github.com/FoloToy/ai-passport-desktop>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libc6 (>= 2.35), libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0
 Recommends: bluez
-Replaces: ai-passport-plays
-Conflicts: ai-passport-plays
-Provides: ai-passport-plays
+${replaces_lines}
 Section: utils
 Priority: optional
-Homepage: https://ai-passport.folotoy.cn/tools/desktop-app/
-Description: AI Passport (desktop)
- Download every AI Passport community app, browse them offline and install
- them on an AI Passport over USB. Also backs up and restores the firmware.
+Homepage: $homepage
+Description: $display_name (desktop)
+ Browse AI Passport community apps and install them on an AI Passport over USB
+ or Bluetooth. Also backs up and restores the firmware.
  Installs a udev rule so the logged-in user can open the device's serial port.
 CONTROL
+# Strip any empty line left by optional replaces_lines.
+sed -i '/^$/d' "$root/DEBIAN/control"
 cat > "$root/DEBIAN/postinst" <<'POST'
 #!/bin/sh
 set -e
@@ -76,10 +121,10 @@ dpkg-deb --root-owner-group -Zxz --build "$root" "/out/$name.deb" >/dev/null
 
 # .tar.gz (other distributions) -------------------------------------------------
 tdir=$work/$name
-install -Dm755 "$work/ai-passport" "$tdir/ai-passport"
-install -Dm644 scripts/linux/ai-passport.desktop "$tdir/ai-passport.desktop"
-install -Dm644 assets/icon.png "$tdir/ai-passport.png"
-install -Dm644 scripts/linux/60-ai-passport.rules "$tdir/60-ai-passport.rules"
+install -Dm755 "$work/$pkg_name" "$tdir/$pkg_name"
+install -Dm644 "$desktop_entry" "$tdir/$pkg_name.desktop"
+install -Dm644 assets/icon.png "$tdir/$pkg_name.png"
+install -Dm644 scripts/linux/60-ai-passport.rules "$tdir/$udev_rule"
 install -Dm644 scripts/linux/README.txt "$tdir/README.txt"
 install -Dm644 LICENSE "$tdir/ThirdParty/LICENSE"
 install -Dm644 THIRD_PARTY.md "$tdir/ThirdParty/THIRD_PARTY.md"

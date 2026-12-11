@@ -30,3 +30,27 @@ func TestLanguageFrom(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalBuildDefaults(t *testing.T) {
+	prev := BuildEdition
+	defer func() { BuildEdition = prev }()
+
+	BuildEdition = "cn"
+	if IsGlobalBuild() || DefaultOrigin() != OriginCN || ProductName() != AppName {
+		t.Fatalf("unexpected CN defaults: global=%v origin=%q name=%q", IsGlobalBuild(), DefaultOrigin(), ProductName())
+	}
+	if (Settings{}).EffectiveOrigin() != OriginCN {
+		t.Fatalf("CN empty origin should default to OriginCN")
+	}
+
+	BuildEdition = "global"
+	if !IsGlobalBuild() || DefaultOrigin() != OriginGlobal || ProductName() != AppNameGlobal {
+		t.Fatalf("unexpected Global defaults: global=%v origin=%q name=%q", IsGlobalBuild(), DefaultOrigin(), ProductName())
+	}
+	if (Settings{}).EffectiveOrigin() != OriginGlobal {
+		t.Fatalf("Global empty origin should default to OriginGlobal")
+	}
+	if (Settings{Origin: OriginCN}).EffectiveOrigin() != OriginCN {
+		t.Fatalf("explicit CN override should be respected")
+	}
+}

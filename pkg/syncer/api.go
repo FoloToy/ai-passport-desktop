@@ -34,37 +34,37 @@ type remoteAuthor struct {
 }
 
 type remotePlay struct {
-	ID            int             `json:"id"`
-	Slug          string          `json:"slug"`
-	Source        string          `json:"source"`
-	RevisionID    int             `json:"revisionId"`
-	Title         library.Text    `json:"title"`
-	Description   library.Text    `json:"description"`
-	Instructions  library.Text    `json:"instructions"`
-	Changelog     library.Text    `json:"changelog"`
-	CategoryKey   string          `json:"categoryKey"`
-	Category      string          `json:"category"`
+	ID               int             `json:"id"`
+	Slug             string          `json:"slug"`
+	Source           string          `json:"source"`
+	RevisionID       int             `json:"revisionId"`
+	Title            library.Text    `json:"title"`
+	Description      library.Text    `json:"description"`
+	Instructions     library.Text    `json:"instructions"`
+	Changelog        library.Text    `json:"changelog"`
+	CategoryKey      string          `json:"categoryKey"`
+	Category         string          `json:"category"`
 	Tags             []string        `json:"tags"`
 	SupportedDevices []string        `json:"supportedDevices"`
 	MotionOnly       bool            `json:"motionOnly"`
 	MustPlay         bool            `json:"mustPlay"`
-	MultiDevice   bool            `json:"multiDevice"`
-	ChildFriendly bool            `json:"childFriendly"`
-	IsOfficial    bool            `json:"isOfficial"`
-	Author        string          `json:"author"`
-	AuthorProfile *remoteAuthor   `json:"authorProfile"`
-	Image         string          `json:"image"`
-	Thumbnail     string          `json:"thumbnail"`
-	Images        []string        `json:"images"`
-	PublishedAt   string          `json:"publishedAt"`
-	UpdatedAt     *string         `json:"updatedAt"`
-	Downloads     int             `json:"downloads"`
-	Hearts        int             `json:"hearts"`
-	Favorites     int             `json:"favorites"`
-	CommentCount  int             `json:"commentCount"`
-	Views         int             `json:"views"`
-	DownloadURL   string          `json:"downloadUrl"`
-	Firmware      *remoteFirmware `json:"firmware"`
+	MultiDevice      bool            `json:"multiDevice"`
+	ChildFriendly    bool            `json:"childFriendly"`
+	IsOfficial       bool            `json:"isOfficial"`
+	Author           string          `json:"author"`
+	AuthorProfile    *remoteAuthor   `json:"authorProfile"`
+	Image            string          `json:"image"`
+	Thumbnail        string          `json:"thumbnail"`
+	Images           []string        `json:"images"`
+	PublishedAt      string          `json:"publishedAt"`
+	UpdatedAt        *string         `json:"updatedAt"`
+	Downloads        int             `json:"downloads"`
+	Hearts           int             `json:"hearts"`
+	Favorites        int             `json:"favorites"`
+	CommentCount     int             `json:"commentCount"`
+	Views            int             `json:"views"`
+	DownloadURL      string          `json:"downloadUrl"`
+	Firmware         *remoteFirmware `json:"firmware"`
 
 	raw json.RawMessage
 }

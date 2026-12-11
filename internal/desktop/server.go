@@ -358,6 +358,7 @@ func (s *Server) state() map[string]any {
 	cfg := s.Settings.Get()
 	return map[string]any{
 		"version":        s.Version,
+		"edition":        settings.BuildEdition,
 		"platform":       runtime.GOOS,
 		"worker":         s.Runner.Available(),
 		"native":         s.ChooseDir != nil,

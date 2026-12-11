@@ -21,20 +21,24 @@ jobs:
         run: node --test frontend/test/*.test.mjs frontend/passport-ble/test/*.mjs
       - name: Go tests
         run: go test -race ./...
-      - name: Windows cross-compile
-        run: GOOS=windows GOARCH=amd64 go build -o /dev/null .
+      - name: Windows cross-compile (CN & Global)
+        run: |
+          GOOS=windows GOARCH=amd64 go build -o /dev/null .
+          GOOS=windows GOARCH=amd64 go build -ldflags "-X github.com/FoloToy/ai-passport-desktop/pkg/settings.BuildEdition=global" -o /dev/null .
 
   package:
     needs: test
-    # One Apple Silicon runner builds the arm64, x86_64 and universal DMGs.
+    # One Apple Silicon runner builds the arm64, x86_64 and universal DMGs for CN and Global.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.0'
-      - name: Package
-        run: scripts/package-mac.sh
+      - name: Package CN
+        run: EDITION=cn scripts/package-mac.sh
+      - name: Package Global
+        run: EDITION=global scripts/package-mac.sh
       - uses: actions/upload-artifact@v4
         with:
           name: dmg
@@ -52,9 +56,12 @@ jobs:
           go-version: '1.26.0'
       - name: Windows vet
         run: go vet ./...
-      - name: Package and self-test
+      - name: Package and self-test (CN)
         shell: pwsh
-        run: ./scripts/package-windows.ps1
+        run: ./scripts/package-windows.ps1 -Edition cn
+      - name: Package and self-test (Global)
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Edition global
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -76,8 +83,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - name: Package and clean-install self-test
+      - name: Package and clean-install self-test (CN)
         env:
+          EDITION: cn
+          LINUX_ARCHES: ${{ matrix.arch }}
+        run: scripts/package-linux.sh
+      - name: Package and clean-install self-test (Global)
+        env:
+          EDITION: global
           LINUX_ARCHES: ${{ matrix.arch }}
         run: scripts/package-linux.sh
       - uses: actions/upload-artifact@v4

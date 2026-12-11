@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/FoloToy/ai-passport-desktop/pkg/settings"
 )
 
 // DefaultReleasesURL is the public Volcengine TOS CDN release manifest for desktop & mobile apps.
@@ -32,10 +34,8 @@ type AppUpdate struct {
 }
 
 type releasesManifest struct {
-	Products struct {
-		Desktop struct {
-			Releases []desktopRelease `json:"releases"`
-		} `json:"desktop"`
+	Products map[string]struct {
+		Releases []desktopRelease `json:"releases"`
 	} `json:"products"`
 }
 
@@ -56,13 +56,22 @@ type releaseFile struct {
 }
 
 // CheckAppUpdate fetches DefaultReleasesURL and checks whether a newer desktop release
-// exists for the current OS and architecture.
+// exists for the current build edition ("desktop" or "desktop-global"), OS, and architecture.
 func (c *Core) CheckAppUpdate(ctx context.Context) (AppUpdate, error) {
-	return CheckAppUpdateFrom(ctx, nil, DefaultReleasesURL, c.Version, runtime.GOOS, runtime.GOARCH)
+	product := "desktop"
+	if settings.IsGlobalBuild() {
+		product = "desktop-global"
+	}
+	return CheckAppUpdateForProduct(ctx, nil, DefaultReleasesURL, product, c.Version, runtime.GOOS, runtime.GOARCH)
 }
 
-// CheckAppUpdateFrom fetches releasesURL using hc and compares against currentVersion for goos/goarch.
+// CheckAppUpdateFrom fetches releasesURL using hc and compares against currentVersion for goos/goarch ("desktop" product).
 func CheckAppUpdateFrom(ctx context.Context, hc *http.Client, releasesURL, currentVersion, goos, goarch string) (AppUpdate, error) {
+	return CheckAppUpdateForProduct(ctx, hc, releasesURL, "desktop", currentVersion, goos, goarch)
+}
+
+// CheckAppUpdateForProduct fetches releasesURL using hc and compares against currentVersion for product, goos, and goarch.
+func CheckAppUpdateForProduct(ctx context.Context, hc *http.Client, releasesURL, product, currentVersion, goos, goarch string) (AppUpdate, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: 12 * time.Second}
 	}
@@ -85,16 +94,21 @@ func CheckAppUpdateFrom(ctx context.Context, hc *http.Client, releasesURL, curre
 	if err != nil {
 		return AppUpdate{}, fail("network", err)
 	}
-	up, err := ParseDesktopRelease(b, currentVersion, goos, goarch)
+	up, err := ParseDesktopReleaseForProduct(b, product, currentVersion, goos, goarch)
 	if err != nil {
 		return AppUpdate{}, fail("other", err)
 	}
 	return up, nil
 }
 
-// ParseDesktopRelease inspects releases.json bytes and picks the highest version newer
-// than currentVersion that provides an installer for goos/goarch.
+// ParseDesktopRelease inspects releases.json bytes for the CN "desktop" product.
 func ParseDesktopRelease(raw []byte, currentVersion, goos, goarch string) (AppUpdate, error) {
+	return ParseDesktopReleaseForProduct(raw, "desktop", currentVersion, goos, goarch)
+}
+
+// ParseDesktopReleaseForProduct inspects releases.json bytes for product ("desktop" or "desktop-global")
+// and picks the highest version newer than currentVersion that provides an installer for goos/goarch.
+func ParseDesktopReleaseForProduct(raw []byte, product, currentVersion, goos, goarch string) (AppUpdate, error) {
 	var m releasesManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return AppUpdate{}, fmt.Errorf("invalid releases.json: %w", err)
@@ -105,7 +119,7 @@ func ParseDesktopRelease(raw []byte, currentVersion, goos, goarch string) (AppUp
 	}
 	prefs := desktopPlatforms(goos, goarch)
 	var bestVer string
-	for _, rel := range m.Products.Desktop.Releases {
+	for _, rel := range m.Products[product].Releases {
 		ver := NormalizeVersion(rel.Version)
 		if ver == "" || !IsNewerVersion(ver, currentVersion) {
 			continue

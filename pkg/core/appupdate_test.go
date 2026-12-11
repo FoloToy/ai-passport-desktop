@@ -88,3 +88,20 @@ func TestIsNewerVersion(t *testing.T) {
 		t.Fatal("expected not newer")
 	}
 }
+
+func TestParseDesktopGlobalRelease(t *testing.T) {
+	raw := `{
+		"schema": 1,
+		"products": {
+			"desktop": {"releases": [{"version": "0.10.0", "files": [{"platform": "macos-arm64", "name": "cn.dmg", "size": 1, "url": "https://s.folotoy.cn/tools/ai-passport-desktop/desktop/v0.10.0/cn.dmg"}]}]},
+			"desktop-global": {"releases": [{"version": "0.10.1", "date": "2026-12-11", "summary": {"zh": "国际版", "en": "Global edition"}, "files": [{"platform": "macos-arm64", "name": "AI-Passport-Global-0.10.1-macOS-arm64.dmg", "size": 7500000, "url": "https://s.folotoy.cn/tools/ai-passport-desktop/desktop-global/v0.10.1/AI-Passport-Global-0.10.1-macOS-arm64.dmg"}]}]}
+		}
+	}`
+	up, err := ParseDesktopReleaseForProduct([]byte(raw), "desktop-global", "0.10.0", "darwin", "arm64")
+	if err != nil {
+		t.Fatalf("ParseDesktopReleaseForProduct: %v", err)
+	}
+	if !up.Available || up.LatestVersion != "0.10.1" || up.FileName != "AI-Passport-Global-0.10.1-macOS-arm64.dmg" {
+		t.Fatalf("unexpected global update: %+v", up)
+	}
+}

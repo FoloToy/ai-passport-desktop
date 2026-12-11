@@ -46,8 +46,16 @@ PRODUCTS = {
         "name": {"zh": "AI Passport（桌面版）", "en": "AI Passport (desktop)"},
         "repo": "https://github.com/FoloToy/ai-passport-desktop",
     },
+    "desktop-global": {
+        "name": {"zh": "AI Passport Global（桌面国际版）", "en": "AI Passport Global (desktop)"},
+        "repo": "https://github.com/FoloToy/ai-passport-desktop",
+    },
     "windows7": {
         "name": {"zh": "AI Passport（Windows 7 版）", "en": "AI Passport (Windows 7 edition)"},
+        "repo": "https://github.com/FoloToy/ai-passport-desktop-windows7",
+    },
+    "windows7-global": {
+        "name": {"zh": "AI Passport Global（Windows 7 国际版）", "en": "AI Passport Global (Windows 7 edition)"},
         "repo": "https://github.com/FoloToy/ai-passport-desktop-windows7",
     },
     "android": {
@@ -57,7 +65,19 @@ PRODUCTS = {
 }
 
 # File name pattern -> (product, platform id). Platform ids are what the page shows.
+# Global patterns must precede CN patterns so AI-Passport-Global-* maps to *-global.
 PATTERNS = [
+    (r"^AI-Passport-Global-.*-macOS-arm64\.dmg$", "desktop-global", "macos-arm64"),
+    (r"^AI-Passport-Global-.*-macOS-x86_64\.dmg$", "desktop-global", "macos-x86_64"),
+    (r"^AI-Passport-Global-.*-macOS-universal\.dmg$", "desktop-global", "macos-universal"),
+    (r"^AI-Passport-Global-.*-Windows-x64-Setup\.exe$", "desktop-global", "windows-x64-setup"),
+    (r"^AI-Passport-Global-.*-Windows-x64\.zip$", "desktop-global", "windows-x64-zip"),
+    (r"^AI-Passport-Global-.*-Linux-amd64\.deb$", "desktop-global", "linux-amd64-deb"),
+    (r"^AI-Passport-Global-.*-Linux-arm64\.deb$", "desktop-global", "linux-arm64-deb"),
+    (r"^AI-Passport-Global-.*-Linux-amd64\.tar\.gz$", "desktop-global", "linux-amd64-tar"),
+    (r"^AI-Passport-Global-.*-Linux-arm64\.tar\.gz$", "desktop-global", "linux-arm64-tar"),
+    (r"^AI-Passport-Global-.*-Windows7-x64\.zip$", "windows7-global", "windows7-x64"),
+    (r"^AI-Passport-Global-.*-Windows7-x86\.zip$", "windows7-global", "windows7-x86"),
     (r"-macOS-arm64\.dmg$", "desktop", "macos-arm64"),
     (r"-macOS-x86_64\.dmg$", "desktop", "macos-x86_64"),
     (r"-macOS-universal\.dmg$", "desktop", "macos-universal"),
