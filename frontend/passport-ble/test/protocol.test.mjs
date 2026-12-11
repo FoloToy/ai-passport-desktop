@@ -73,4 +73,31 @@ test('workcard frames and names', () => {
   assert.equal(wc.snFromName('TRAE-CARD-a1b2c3d4e5f6'), 'A1B2C3D4E5F6');
   assert.equal(wc.snFromName('SN-A1B2C3D4E5F6'), 'A1B2C3D4E5F6');
   assert.equal(wc.chunkSize(247), 240);
+  const ctrl = wc.frame(wc.TYPE_CONTROL, Uint8Array.of(wc.CONTROL_ENTER_INSTALLER));
+  assert.deepEqual([...ctrl], [0x01, 0x07, 0x01, 0x00, 0x01]);
+  assert.match(wc.message(wc.TYPE_CONTROL, 0x18), /设备控制|Device control/);
+});
+
+test('recovery v4.1 capability flags and arbitrary 64 KiB appOffset', () => {
+  const raw = new Uint8Array(40);
+  raw.set([0x41, 0x49, 0x50, 0x52]); // "AIPR"
+  raw[4] = 4; // protocol
+  raw[5] = rec.FLAG_LAYOUT_OK | rec.FLAG_VERIFIED | rec.FLAG_ID_VAULT | rec.FLAG_RELOCATOR_V2;
+  raw[6] = 1; raw[7] = 4; // v4.1
+  // flashSize = 8 MiB (0x00800000), netcfg = 0x6BC000, recovery = 0x6C0000
+  const dv = new DataView(raw.buffer);
+  dv.setUint32(8, 0x800000, true);
+  dv.setUint32(12, 0x6bc000, true);
+  dv.setUint32(16, 0x6c0000, true);
+  raw.set(utf8('a1b2c3d4e5f6'), 24);
+  const info = rec.parseInfo(raw);
+  assert.equal(info.supportsIdVault, true);
+  assert.equal(info.supportsRelocatorV2, true);
+  assert.equal(info.sn, 'a1b2c3d4e5f6');
+  assert.doesNotThrow(() => rec.requireUsable(info));
+
+  // Arbitrary 64 KiB-aligned offsets are accepted; misaligned offsets rejected.
+  assert.doesNotThrow(() => rec.installPayload(0x20000, 1024, 'ab'.repeat(32), 'https://example.com/a.bin'));
+  assert.doesNotThrow(() => rec.installPayload(0x390000, 1024, 'ab'.repeat(32), 'https://example.com/b.bin'));
+  assert.throws(() => rec.installPayload(0x18000, 1024, 'ab'.repeat(32), 'https://example.com/c.bin'));
 });

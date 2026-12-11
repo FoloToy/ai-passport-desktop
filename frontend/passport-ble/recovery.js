@@ -18,6 +18,7 @@ export const TRANSFER_WIFI = 1, TRANSFER_INSTALL = 2;
 /** Every write is at most 48 bytes, so a chunk carries at most 45 data bytes. */
 export const MAX_WRITE = 48, MAX_CHUNK = MAX_WRITE - 3, MAX_TRANSFER = 552, MAX_URL = 512;
 export const FLAG_IDENTITY = 0x01, FLAG_LAYOUT_OK = 0x02, FLAG_PROTECTED = 0x04, FLAG_VERIFIED = 0x08;
+export const FLAG_ID_VAULT = 0x10, FLAG_RELOCATOR_V2 = 0x20;
 
 export const State = { IDLE: 0, RECEIVING: 1, VERIFYING: 2, READY: 3, ERROR: 4, WIFI_CONNECTING: 5, WIFI_READY: 6, DOWNLOADING: 7 };
 
@@ -52,6 +53,8 @@ export function parseInfo(b) {
     flashSize: u32(b, 8), netcfgOffset: u32(b, 12), recoveryOffset: u32(b, 16),
     sn: ascii(b.subarray(24, snEnd)),
     layoutOk: (flags & FLAG_LAYOUT_OK) !== 0, verified: (flags & FLAG_VERIFIED) !== 0,
+    supportsIdVault: (flags & FLAG_ID_VAULT) !== 0,
+    supportsRelocatorV2: (flags & FLAG_RELOCATOR_V2) !== 0,
     versionLabel: `${version >> 8}.${version & 0xff}`,
   };
 }
@@ -86,7 +89,7 @@ export function wifiPayload(ssid, password) {
 }
 
 export function installPayload(appOffset, size, sha256Hex, url) {
-  if (appOffset !== 0 && appOffset !== 0x10000) throw new BleError(tr('安装偏移无效', 'Invalid install offset'));
+  if (appOffset !== 0 && !(appOffset >= 0x10000 && appOffset % 0x10000 === 0)) throw new BleError(tr('安装偏移无效', 'Invalid install offset'));
   if (!url.startsWith('https://')) throw new BleError(tr('安装地址必须是 HTTPS', 'Install address must be HTTPS'));
   const u = utf8(url);
   if (u.length > MAX_URL) throw new BleError(tr('安装地址过长', 'Install address is too long'));

@@ -57,9 +57,12 @@ type Job struct {
 
 // RestoreJob is a factory restore. The worker finds the device by itself.
 type RestoreJob struct {
-	FirmwareDir string
-	BackupDir   string
-	FullBackup  bool
+	FirmwareDir  string
+	OnlineOrigin string
+	CacheDir     string
+	Variant      string
+	BackupDir    string
+	FullBackup   bool
 	// Backup only reads the device and saves its whole flash; nothing is written.
 	Backup bool
 }
@@ -139,7 +142,10 @@ func (m *Manager) StartRestore(job RestoreJob) error {
 	m.mu.Unlock()
 	go func() {
 		defer cancel()
-		err := m.runner.Restore(ctx, device.Request{Command: command, FirmwareDir: job.FirmwareDir, BackupDir: job.BackupDir, FullBackup: job.FullBackup}, m.event, stop)
+		err := m.runner.Restore(ctx, device.Request{
+			Command: command, FirmwareDir: job.FirmwareDir, OnlineOrigin: job.OnlineOrigin,
+			CacheDir: job.CacheDir, Variant: job.Variant, BackupDir: job.BackupDir, FullBackup: job.FullBackup,
+		}, m.event, stop)
 		var ce *device.CodedError
 		if errors.As(err, &ce) && ce.Code == "cancelled" {
 			m.mu.Lock()
@@ -214,7 +220,7 @@ func (m *Manager) event(ev device.Event) {
 	switch ev.Type {
 	case "stage":
 		m.state.Stage = ev.Stage
-		if ev.Stage == "writing" || ev.Stage == "verifying" || ev.Stage == "backup" {
+		if ev.Stage == "downloading" || ev.Stage == "writing" || ev.Stage == "verifying" || ev.Stage == "backup" {
 			m.state.Percent = 0
 		}
 		if ev.Stage == "connecting" {

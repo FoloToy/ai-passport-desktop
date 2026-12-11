@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"crypto/md5"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +20,7 @@ import (
 
 	"github.com/FoloToy/ai-passport-desktop/pkg/esp"
 	"github.com/FoloToy/ai-passport-desktop/pkg/factory"
+	"github.com/FoloToy/ai-passport-desktop/pkg/firmware"
 )
 
 const testMAC = "4c:11:ae:32:62:34"
@@ -664,5 +669,188 @@ func TestBackupWriteBackChecksDeviceAndSize(t *testing.T) {
 	d = newFake()
 	if err := run(d, full, "4C11AE326234"); err != nil || !bytes.Equal(d.flash, full) {
 		t.Fatalf("write back: %v", err)
+	}
+}
+
+// buildCommunityImage constructs a valid merged ESP32-C3 image with bootloader, partition table, and app.
+func buildCommunityImage(appDataLen int, factorySize uint32) []byte {
+	// Build ESP32-C3 app image with checksum & SHA-256.
+	app := make([]byte, 24+8+appDataLen)
+	app[0], app[1] = 0xE9, 1
+	app[12] = 5
+	app[23] = 1
+	app[24+4] = byte(appDataLen)
+	app[24+5] = byte(appDataLen >> 8)
+	app[24+6] = byte(appDataLen >> 16)
+	app[24+7] = byte(appDataLen >> 24)
+	sum := byte(0xEF)
+	for i := 0; i < appDataLen; i++ {
+		app[32+i] = byte(i*13 + 3)
+		sum ^= app[32+i]
+	}
+	end := (len(app)/16 + 1) * 16
+	appPadded := make([]byte, end, end+32)
+	copy(appPadded, app)
+	appPadded[end-1] = sum
+	h := sha256.Sum256(appPadded)
+	appPadded = append(appPadded, h[:]...)
+
+	total := 0x10000 + len(appPadded)
+	img := playImage(total)
+	// Write partition table at 0x8000: nvs + factory.
+	type pdef struct {
+		typ, sub byte
+		off, sz  uint32
+		label    string
+	}
+	parts := []pdef{
+		{1, 2, 0x9000, 0x6000, "nvs"},
+		{0, 0, 0x10000, factorySize, "factory"},
+	}
+	at := 0x8000
+	for _, p := range parts {
+		e := img[at : at+32]
+		for i := range e {
+			e[i] = 0
+		}
+		e[0], e[1], e[2], e[3] = 0xAA, 0x50, p.typ, p.sub
+		e[4], e[5], e[6], e[7] = byte(p.off), byte(p.off>>8), byte(p.off>>16), byte(p.off>>24)
+		e[8], e[9], e[10], e[11] = byte(p.sz), byte(p.sz>>8), byte(p.sz>>16), byte(p.sz>>24)
+		copy(e[12:28], p.label)
+		at += 32
+	}
+	m := md5.Sum(img[0x8000:at])
+	img[at], img[at+1] = 0xEB, 0xEB
+	copy(img[at+16:at+32], m[:])
+	copy(img[0x10000:], appPadded)
+	return img
+}
+
+func TestFlashPreservesResidentInstallerAndVaultsCardID(t *testing.T) {
+	d := newFake()
+	// Install valid NVS cardid and resident Passport-Play-Installer at 0x6C0000.
+	cardid, err := firmware.BuildCardID("4c11ae326234", "my-secret", "pk_test", "1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(d.flash[CardIDOffset:], cardid)
+	installerMarker := append([]byte{0xE9}, bytes.Repeat([]byte{0}, 31)...)
+	installerMarker = append(installerMarker, []byte("Passport-Play-Installer v4.1")...)
+	copy(d.flash[firmware.RecoveryOffset:], installerMarker)
+
+	// 1. Flash a large play (>3.27 MiB) -> preserves installer & vaults cardid to 0x6B4000.
+	bigImg := buildCommunityImage(0x360000, 0x400000)
+	if _, err := flashWith(t, d, bigImg, ""); err != nil {
+		t.Fatalf("large play flash: %v", err)
+	}
+	if !bytes.Equal(d.flash[firmware.RecoveryOffset:firmware.RecoveryOffset+len(installerMarker)], installerMarker) {
+		t.Fatal("resident installer was overwritten")
+	}
+	if got := firmware.ReadCardID(d.flash[firmware.IDVaultStart : firmware.IDVaultStart+firmware.IDVaultSize]); got == nil || got["DeviceSecret"] != "my-secret" {
+		t.Fatalf("cardid was not vaulted to 0x6B4000: %+v", got)
+	}
+
+	// 2. Flash a smaller play (<=3.27 MiB) -> automatically restores cardid from 0x6B4000 to 0x356000!
+	smallImg := buildCommunityImage(2048, 0x200000)
+	if _, err := flashWith(t, d, smallImg, ""); err != nil {
+		t.Fatalf("small play flash: %v", err)
+	}
+	if got := firmware.ReadCardID(d.flash[CardIDOffset : CardIDOffset+CardIDSize]); got == nil || got["DeviceSecret"] != "my-secret" {
+		t.Fatalf("cardid was not restored from vault to 0x356000: %+v", got)
+	}
+	if !bytes.Equal(d.flash[firmware.RecoveryOffset:firmware.RecoveryOffset+len(installerMarker)], installerMarker) {
+		t.Fatal("resident installer was overwritten on second flash")
+	}
+}
+
+func TestOnlineMotionRestoreAndVaultRecovery(t *testing.T) {
+	// Build a minimal valid Motion CN manifest & partition table served over httptest.
+	boot := append([]byte{0xE9}, make([]byte, 255)...)
+	table := bytes.Repeat([]byte{0xFF}, 3072)
+	writeEnt := func(idx int, name string, off, sz uint32) {
+		base := idx * 32
+		table[base], table[base+1] = 0xAA, 0x50
+		binary.LittleEndian.PutUint32(table[base+4:], off)
+		binary.LittleEndian.PutUint32(table[base+8:], sz)
+		for k := 12; k < 32; k++ {
+			table[base+k] = 0
+		}
+		copy(table[base+12:base+28], name)
+	}
+	writeEnt(0, "factory", 0x10000, 3145728)
+	writeEnt(1, "legacy_cardid", CardIDOffset, CardIDSize)
+	writeEnt(2, "netcfg", 0x6BC000, 0x4000)
+	writeEnt(3, "recovery", 0x6C0000, 0x140000)
+	app := append([]byte{0xE9}, make([]byte, 1023)...)
+	inst := append([]byte{0xE9}, make([]byte, 511)...)
+	blobs := map[string][]byte{
+		"bootloader.bin":              boot,
+		"partition-table.bin":         table,
+		"AI-PASSPORT-Offline.bin":     app,
+		"Passport-Play-Installer.bin": inst,
+	}
+	addrs := factory.Addresses(factory.VariantMotionCN)
+	type mfile struct {
+		Name    string `json:"name"`
+		Address int    `json:"address"`
+		Size    int    `json:"size"`
+		SHA256  string `json:"sha256"`
+	}
+	var mfiles []mfile
+	for name, b := range blobs {
+		s := sha256.Sum256(b)
+		mfiles = append(mfiles, mfile{Name: name, Address: addrs[name], Size: len(b), SHA256: hex.EncodeToString(s[:])})
+	}
+	manBytes, _ := json.Marshal(map[string]any{
+		"version": "0.9.0", "firmwareCommit": "abc", "productKey": "folotoy", "hardwareVersion": "v1.0.0", "files": mfiles,
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/devices/landing" {
+			_, _ = w.Write([]byte(`{"landing_kind":"ai-passport-motion"}`))
+			return
+		}
+		if r.URL.Path == "/assets/firmwares/ai-passport-motion-cn/manifest.json" {
+			_, _ = w.Write(manBytes)
+			return
+		}
+		for name, b := range blobs {
+			if r.URL.Path == "/assets/firmwares/ai-passport-motion-cn/"+name {
+				_, _ = w.Write(b)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	// Device has blank cardid @ 0x356000, but valid vaulted identity @ 0x6B4000.
+	d := newFake()
+	copy(d.flash[CardIDOffset:], bytes.Repeat([]byte{0xFF}, CardIDSize))
+	vaulted, err := firmware.BuildCardID("4c11ae326234", "vault-secret", "folotoy", "v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(d.flash[firmware.IDVaultStart:], vaulted)
+
+	j, events := newJob(t, d, "restore", nil)
+	j.onlineOrigin = srv.URL
+	j.cacheDir = t.TempDir()
+	j.httpClient = srv.Client()
+
+	res, err := j.run()
+	if err != nil {
+		t.Fatalf("online motion restore failed: %v", err)
+	}
+	if res.CardID != "keys" {
+		t.Fatalf("expected restored cardid keys, got %q", res.CardID)
+	}
+	if got := firmware.ReadCardID(d.flash[CardIDOffset : CardIDOffset+CardIDSize]); got == nil || got["DeviceSecret"] != "vault-secret" {
+		t.Fatalf("vaulted identity not restored to cardid: %+v", got)
+	}
+	if !bytes.Equal(d.flash[0x6C0000:0x6C0000+len(inst)], inst) {
+		t.Fatal("motion installer segment was not written")
+	}
+	if !strings.Contains(strings.Join(stages(*events), ","), "downloading") {
+		t.Fatalf("expected downloading stage, got %v", stages(*events))
 	}
 }

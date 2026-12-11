@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/FoloToy/ai-passport-desktop/pkg/esp"
+	"github.com/FoloToy/ai-passport-desktop/pkg/firmware"
 )
 
 const (
@@ -148,15 +149,64 @@ func flashImage(ctx context.Context, connect Connector, req Request, on func(Eve
 			return coded("image", "The backup is %d bytes but the device flash is %d bytes", len(data), size)
 		}
 	}
-	backupCardID(d, data, mac, req.BackupDir, on)
-
-	on(Event{Type: "stage", Stage: "writing"})
-	if err = d.Write([]esp.Segment{{Offset: 0, Data: data}}, percent(on)); err != nil {
-		return coded("write", "Write failed: %v", err)
+	// When flashing a community play (not a full-flash backup) onto a device that already
+	// has Passport-Play-Installer resident at 0x6C0000, preserve the bootloader hook and
+	// resident Play Installer and vault/restore legacy_cardid via 0x6B4000 automatically.
+	var usbPlan *firmware.USBPlan
+	if req.ExpectMAC == "" {
+		if candidate := firmware.BuildUSBPlan(data); candidate != nil && hasResidentInstaller(d) {
+			usbPlan = candidate
+		}
 	}
-	on(Event{Type: "stage", Stage: "verifying"})
-	if err = verify(d, []esp.Segment{{Offset: 0, Data: data}}); err != nil {
-		return coded("write", "%v", err)
+
+	if usbPlan != nil {
+		curCardID, _ := d.Read(CardIDOffset, CardIDSize, nil)
+		if usbPlan.VaultIdentity && len(curCardID) == CardIDSize && firmware.ReadCardID(curCardID) != nil {
+			log("Vaulting device identity to 0x6B4000…")
+			vaultSeg := []esp.Segment{{Offset: firmware.IDVaultStart, Data: curCardID}}
+			if err = d.Write(vaultSeg, nil); err != nil {
+				return coded("write", "Vault write failed: %v", err)
+			}
+			if err = verify(d, vaultSeg); err != nil {
+				return coded("write", "%v", err)
+			}
+		}
+		segs := make([]esp.Segment, 0, len(usbPlan.Segments))
+		for _, s := range usbPlan.Segments {
+			segs = append(segs, esp.Segment{Offset: s.Offset, Data: s.Data})
+		}
+		log(fmt.Sprintf("Resident wireless installer detected — preserving installer while writing play (%d segments)", len(segs)))
+		on(Event{Type: "stage", Stage: "writing"})
+		if err = d.Write(segs, percent(on)); err != nil {
+			return coded("write", "Write failed: %v", err)
+		}
+		on(Event{Type: "stage", Stage: "verifying"})
+		if err = verify(d, segs); err != nil {
+			return coded("write", "%v", err)
+		}
+		if !usbPlan.VaultIdentity && (len(curCardID) != CardIDSize || firmware.ReadCardID(curCardID) == nil) {
+			if vaultBytes, rerr := d.Read(firmware.IDVaultStart, firmware.IDVaultSize, nil); rerr == nil && len(vaultBytes) == firmware.IDVaultSize && firmware.ReadCardID(vaultBytes) != nil {
+				log("Restoring device identity from 0x6B4000 to 0x356000…")
+				restoreSeg := []esp.Segment{{Offset: CardIDOffset, Data: vaultBytes}}
+				if err = d.Write(restoreSeg, nil); err != nil {
+					return coded("write", "Identity restore failed: %v", err)
+				}
+				if err = verify(d, restoreSeg); err != nil {
+					return coded("write", "%v", err)
+				}
+			}
+		}
+	} else {
+		backupCardID(d, data, mac, req.BackupDir, on)
+
+		on(Event{Type: "stage", Stage: "writing"})
+		if err = d.Write([]esp.Segment{{Offset: 0, Data: data}}, percent(on)); err != nil {
+			return coded("write", "Write failed: %v", err)
+		}
+		on(Event{Type: "stage", Stage: "verifying"})
+		if err = verify(d, []esp.Segment{{Offset: 0, Data: data}}); err != nil {
+			return coded("write", "%v", err)
+		}
 	}
 	on(Event{Type: "progress", Percent: 100})
 	on(Event{Type: "stage", Stage: "resetting"})
@@ -166,6 +216,15 @@ func flashImage(ctx context.Context, connect Connector, req Request, on func(Eve
 	}
 	on(Event{Type: "complete", MAC: mac, Restarted: restarted})
 	return nil
+}
+
+// hasResidentInstaller reports whether Passport-Play-Installer is already resident at 0x6C0000.
+func hasResidentInstaller(d Device) bool {
+	head, err := d.Read(firmware.RecoveryOffset, 512, nil)
+	if err != nil || len(head) < 128 || head[0] != 0xE9 {
+		return false
+	}
+	return bytes.Contains(head, []byte("Passport-Play-Installer"))
 }
 
 // verify compares each segment with an MD5 the chip computes.

@@ -61,7 +61,7 @@ func New(version string, st *settings.Store, sm *syncer.Manager, fm *flasher.Man
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: https://ai-passport.folotoy.cn https://s.folotoy.cn; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: https://ai-passport.folotoy.cn https://ai-passport.folotoy.com https://s.folotoy.cn https://cdn-passport.folotoy.cn https://cdn-passport.folotoy.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		w.Header().Set("Cache-Control", "no-store")
@@ -172,6 +172,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			size, files := lib.Usage()
 			free, _ := syncer.FreeSpace(lib.Root)
 			reply(w, 200, map[string]any{"bytes": size, "files": files, "free": free})
+		case "/api/app-update":
+			up, err := s.CheckAppUpdate(r.Context())
+			if err != nil {
+				fail(w, core.Code(err), err)
+				return
+			}
+			reply(w, 200, up)
 		default:
 			http.NotFound(w, r)
 		}
@@ -201,6 +208,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Language string `json:"language"`
+		Origin   string `json:"origin"`
+		URL      string `json:"url"`
 		Dir      string `json:"dir"`
 		Mode     string `json:"mode"`
 		Slug     string `json:"slug"`
@@ -208,9 +217,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		Target   string `json:"target"`
 		// FullBackup defaults to true when omitted.
 		FullBackup *bool    `json:"fullBackup"`
+		Variant    string   `json:"variant"`
 		Path       string   `json:"path"`
 		Slugs      []string `json:"slugs"`
 		SN         string   `json:"sn"`
+		// Wireless install device capability flags (default true when omitted).
+		AllowIDVault     *bool `json:"allowIdVault"`
+		AllowRelocatorV2 *bool `json:"allowRelocatorV2"`
 	}
 	// Always read the body: WebKit's custom-scheme requests carry no Content-Length,
 	// so Wails reports ContentLength 0 even when a JSON body is present.
@@ -224,7 +237,18 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.URL.Path {
 	case "/api/settings":
-		err = s.SetLanguage(body.Language)
+		if body.Language != "" {
+			err = s.SetLanguage(body.Language)
+		}
+		if err == nil && body.Origin != "" {
+			err = s.switchOrigin(body.Origin)
+		}
+	case "/api/open-update":
+		if s.OpenURL == nil || !core.AllowedUpdateURL(body.URL) {
+			err = errors.New("not available")
+		} else {
+			err = s.OpenURL(body.URL)
+		}
 	case "/api/file/choose":
 		if s.ChooseFile == nil {
 			fail(w, "no_picker", errors.New("native file picker unavailable"))
@@ -278,7 +302,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "/api/backup/set":
 		err = s.SetBackupDir(body.Dir)
 	case "/api/restore/start":
-		err = s.StartRestore(body.FullBackup == nil || *body.FullBackup)
+		err = s.StartRestoreVariant(body.FullBackup == nil || *body.FullBackup, body.Variant)
 	case "/api/firmware-backup/start":
 		err = s.StartBackup()
 	case "/api/restore/cancel":
@@ -296,13 +320,15 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	case "/api/flash/start":
 		err = s.StartFlash(body.Slug, body.Port)
 	case "/api/wireless/plan":
-		out, err = s.PlanWireless(body.Slug)
+		allowVault := body.AllowIDVault == nil || *body.AllowIDVault
+		allowV2 := body.AllowRelocatorV2 == nil || *body.AllowRelocatorV2
+		out, err = s.PlanWirelessWithCaps(body.Slug, allowVault, allowV2)
 	case "/api/passport/product":
 		if !snPattern.MatchString(body.SN) {
 			fail(w, "request", errors.New("invalid SN"))
 			return
 		}
-		out = map[string]string{"product": lookupProduct(r.Context(), body.SN)}
+		out = map[string]string{"product": lookupProduct(r.Context(), s.origin(), body.SN)}
 	case "/api/passport/load":
 		var rec *passportLoad
 		if rec, err = s.loadPassport(body.SN); err == nil {
@@ -423,10 +449,34 @@ func (s *Server) community(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) origin() string {
-	if s.Account == nil {
-		return ""
+	if s.Account != nil && s.Account.Origin != "" {
+		return s.Account.Origin
 	}
-	return s.Account.Origin
+	if s.Sync != nil && s.Sync.Client != nil && s.Sync.Client.Origin != "" {
+		return s.Sync.Client.Origin
+	}
+	return s.Settings.Get().EffectiveOrigin()
+}
+
+func (s *Server) switchOrigin(origin string) error {
+	if err := s.SetOrigin(origin); err != nil {
+		return err
+	}
+	effective := s.Settings.Get().EffectiveOrigin()
+	if s.StateDir != "" {
+		acctDir := s.StateDir
+		if effective == settings.OriginGlobal {
+			acctDir = filepath.Join(s.StateDir, "global")
+		}
+		ua := "AIPassportPlays/" + s.Version + " (desktop)"
+		if s.Account != nil && s.Account.UserAgent != "" {
+			ua = s.Account.UserAgent
+		}
+		if acct, err := account.New(effective, ua, acctDir); err == nil {
+			s.Account = acct
+		}
+	}
+	return nil
 }
 
 // sitePages are the only community pages the UI may open in the system browser by name.

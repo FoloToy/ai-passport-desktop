@@ -36,8 +36,11 @@ type Request struct {
 	// BackupDir receives cardid copies (flash) or the restore backup sessions (restore).
 	BackupDir string `json:"backupDir,omitempty"`
 	// Factory restore only.
-	FirmwareDir string `json:"firmwareDir,omitempty"`
-	FullBackup  bool   `json:"fullBackup,omitempty"`
+	FirmwareDir  string `json:"firmwareDir,omitempty"`
+	OnlineOrigin string `json:"onlineOrigin,omitempty"`
+	CacheDir     string `json:"cacheDir,omitempty"`
+	Variant      string `json:"variant,omitempty"`
+	FullBackup   bool   `json:"fullBackup,omitempty"`
 	// ExpectMAC writes a full-flash backup back: the device must have this MAC and
 	// a flash exactly as large as the image.
 	ExpectMAC string `json:"expectMac,omitempty"`
@@ -153,7 +156,8 @@ func (r Runner) Restore(ctx context.Context, req Request, on func(Event), cancel
 		mode = "backup"
 	}
 	job := &restoreJob{
-		mode: mode, firmwareDir: req.FirmwareDir, backupRoot: req.BackupDir, fullBackup: req.FullBackup,
+		mode: mode, firmwareDir: req.FirmwareDir, onlineOrigin: req.OnlineOrigin, cacheDir: req.CacheDir,
+		variant: req.Variant, backupRoot: req.BackupDir, fullBackup: req.FullBackup,
 		emit: on, cancel: cancel, ctx: ctx, port: req.Port, connect: r.connector(), candidates: r.lister(),
 		capture: quickBootloaderReset, hints: problemPortHints, timeout: connectTimeout, interval: scanInterval,
 	}

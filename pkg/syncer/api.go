@@ -44,8 +44,10 @@ type remotePlay struct {
 	Changelog     library.Text    `json:"changelog"`
 	CategoryKey   string          `json:"categoryKey"`
 	Category      string          `json:"category"`
-	Tags          []string        `json:"tags"`
-	MustPlay      bool            `json:"mustPlay"`
+	Tags             []string        `json:"tags"`
+	SupportedDevices []string        `json:"supportedDevices"`
+	MotionOnly       bool            `json:"motionOnly"`
+	MustPlay         bool            `json:"mustPlay"`
 	MultiDevice   bool            `json:"multiDevice"`
 	ChildFriendly bool            `json:"childFriendly"`
 	IsOfficial    bool            `json:"isOfficial"`
@@ -106,6 +108,7 @@ type listResponse struct {
 		HasMore bool `json:"hasMore"`
 	} `json:"pagination"`
 	CategoryCounts map[string]int `json:"categoryCounts"`
+	DeviceCounts   map[string]int `json:"deviceCounts"`
 	DiscoveryTags  []discoveryTag `json:"discoveryTags"`
 	DiscoveryTabs  []discoveryTab `json:"discoveryTabs"`
 	Taxonomy       string         `json:"taxonomyVersion"`
