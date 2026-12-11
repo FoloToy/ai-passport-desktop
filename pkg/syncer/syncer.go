@@ -122,14 +122,31 @@ type Manager struct {
 	priority     chan string
 	// prefetch: download every firmware during a sync (stage 2). Off by default.
 	prefetch atomic.Bool
+	// includeGallery: also download gallery images during offline sync. Off by default (cover-only).
+	includeGallery atomic.Bool
+
+	// onlineMu guards plays fetched in online-only browsing mode (before any offline sync).
+	onlineMu    sync.RWMutex
+	onlinePlays map[string]*remotePlay
 
 	batch       BatchState
 	batchCancel context.CancelFunc
 }
 
 func New(client *Client) *Manager {
-	return &Manager{Client: client, CatalogWorkers: 8, FirmwareWorkers: 2, state: State{Phase: "idle"}, ready: map[string]bool{}}
+	return &Manager{
+		Client:          client,
+		CatalogWorkers:  8,
+		FirmwareWorkers: 2,
+		state:           State{Phase: "idle"},
+		ready:           map[string]bool{},
+		onlinePlays:     map[string]*remotePlay{},
+	}
 }
+
+// SetIncludeGallery controls whether offline catalog sync downloads multi-image
+// galleries in addition to the single cover thumbnail. Defaults to false (cover-only).
+func (m *Manager) SetIncludeGallery(on bool) { m.includeGallery.Store(on) }
 
 func (m *Manager) Snapshot() State {
 	m.mu.Lock()
@@ -588,21 +605,30 @@ func (m *Manager) CheckUpdates(ctx context.Context, idx *library.Index) {
 }
 
 // FirmwareURL is the absolute community download URL of a play's firmware, from the
-// play record saved in the library. The Play Installer downloads this URL itself.
+// play record saved in the library or cached from online browsing. The Play Installer
+// downloads this URL itself.
 func (m *Manager) FirmwareURL(root, slug string) (string, error) {
-	lib := library.Library{Root: root}
-	if !library.ValidSlug(slug) || root == "" {
+	if !library.ValidSlug(slug) {
 		return "", errors.New("invalid play")
 	}
-	mf := readMeta(lib, slug)
-	if mf == nil {
+	var p *remotePlay
+	if root != "" {
+		lib := library.Library{Root: root}
+		if mf := readMeta(lib, slug); mf != nil {
+			var parsed remotePlay
+			if err := json.Unmarshal(mf.Remote, &parsed); err != nil {
+				return "", err
+			}
+			p = &parsed
+		}
+	}
+	if p == nil {
+		p = m.onlinePlay(slug)
+	}
+	if p == nil {
 		return "", errors.New("play not found")
 	}
-	var p remotePlay
-	if err := json.Unmarshal(mf.Remote, &p); err != nil {
-		return "", err
-	}
-	if !hasFirmware(&p) {
+	if !hasFirmware(p) {
 		return "", ErrNoFirmware
 	}
 	return m.Client.absolute(p.Firmware.URL)

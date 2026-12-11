@@ -66,7 +66,11 @@ const I18N = {
     // settings
     settings_title: '设置', s_library: '玩法存储目录', s_library_sub: '玩法、图片和固件都保存在这里。',
     change_dir: '更改目录', reveal: '在访达中打开', reveal_win: '在资源管理器中打开', usage: '已占用', files: '文件数', free: '可用空间',
-    s_data: '玩法数据', s_data_sub: '从 AI Passport 玩法社区下载最新的玩法。固件在刷入时按需下载，并保存在玩法目录里。',
+    s_data: '离线下载', s_data_sub: '默认使用在线模式浏览玩法（像浏览器一样）。如需无网浏览，可在此将玩法目录与封面图离线下载到本地（默认仅下载封面，固件在刷入时按需下载）。',
+    mode_label: '当前模式', mode_online: '在线模式（默认）', mode_offline: '离线缓存（封面）',
+    offline_download: '离线下载封面',
+    online_loading: '正在加载在线玩法…', online_err_title: '暂时无法连接玩法社区', online_err_sub: '请检查网络连接后重试，或前往设置进行离线下载。',
+    open_settings: '前往设置', refresh_online: '刷新',
     last_sync: '上次更新',
     never: '从未更新', plays_ready: '已下载固件', check_update: '检查更新', checking: '正在检查…',
     up_to_date: '已是最新', status: '状态', complete: '完整', incomplete: '未完成',
@@ -173,7 +177,11 @@ const I18N = {
     retry: 'Retry', done: 'Done', log: 'Details', chip: 'Chip', mac: 'MAC', flash_size: 'Flash',
     settings_title: 'Settings', s_library: 'Library folder', s_library_sub: 'Plays, images, and cached firmware live here.',
     change_dir: 'Change folder', reveal: 'Show in Finder', reveal_win: 'Show in Explorer', usage: 'Used', files: 'Files', free: 'Free space',
-    s_data: 'Play library', s_data_sub: 'Sync plays from the AI Passport community. Firmware downloads on demand when you install.',
+    s_data: 'Offline library', s_data_sub: 'Online mode is used by default (like a browser). Download the catalog and cover images here for offline browsing (covers only by default; firmware downloads on demand).',
+    mode_label: 'Mode', mode_online: 'Online (default)', mode_offline: 'Offline cached (covers)',
+    offline_download: 'Download covers',
+    online_loading: 'Loading plays online…', online_err_title: 'Unable to reach community', online_err_sub: 'Check your network and retry, or manage offline downloads in Settings.',
+    open_settings: 'Settings', refresh_online: 'Refresh',
     last_sync: 'Last update',
     never: 'Never', plays_ready: 'Cached firmware', check_update: 'Check library updates', checking: 'Checking…',
     up_to_date: 'Up to date', status: 'Status', complete: 'Complete', incomplete: 'Incomplete',
@@ -233,7 +241,7 @@ const t = (key, ...args) => {
 };
 const pick = text => (text ? (lang === 'en' ? text.en || text.zh : text.zh || text.en) || '' : '');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const media = p => (p ? '/media/' + p.split('/').map(encodeURIComponent).join('/') : '');
+const media = p => (!p ? '' : /^https?:\/\//i.test(p) ? p : '/media/' + p.split('/').map(encodeURIComponent).join('/'));
 const errText = (code, fallback) => (I18N.zh['err_' + code] ? t('err_' + code) : fallback || t('err_other'));
 
 function fmtBytes(n) {
@@ -328,6 +336,8 @@ const S = {
   server: null,
   catalog: null,
   catalogKey: '',
+  catalogLoading: false,
+  catalogError: '',
   byId: new Map(),
   bySlug: new Map(),
   view: { cat: 'all', tab: 'all', device: 'all', q: '', sort: 'newest' },
@@ -349,11 +359,16 @@ function resolveLang() {
   return (navigator.language || 'zh').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
-async function loadCatalog() {
+async function loadCatalog(forceRefresh = false) {
+  S.catalogLoading = true;
+  S.catalogError = '';
   try {
-    S.catalog = await api('catalog');
-  } catch {
-    S.catalog = null;
+    S.catalog = await api(forceRefresh ? 'catalog?refresh=1' : 'catalog');
+  } catch (e) {
+    if (!forceRefresh) S.catalog = null;
+    S.catalogError = (e && e.message) || t('err_network');
+  } finally {
+    S.catalogLoading = false;
   }
   S.byId = new Map();
   S.bySlug = new Map();
@@ -364,7 +379,7 @@ async function loadCatalog() {
 
 function catalogKey(st) {
   const l = st.library;
-  return [l.dir, l.hasIndex, l.syncedAt || ''].join('|');
+  return [st.origin || '', l.dir, l.hasIndex, l.syncedAt || ''].join('|');
 }
 
 /* ---------------- routing ---------------- */
@@ -464,8 +479,10 @@ function render() {
     app.innerHTML = renderTools();
   } else if (r.name === 'me') {
     app.innerHTML = renderMe();
-  } else if (!lib.hasIndex || !S.catalog) {
-    app.innerHTML = S.server.sync.running ? `<div class="center-page"><div class="welcome sync-card" id="sync-inline">${syncBody()}</div></div>` : renderWelcome();
+  } else if (!S.catalog) {
+    app.innerHTML = S.catalogLoading
+      ? `<div class="center-page"><div class="welcome"><div class="searching"><span class="spinner"></span>${t('online_loading')}</div></div></div>`
+      : renderOnlineError();
   } else {
     const y = window.scrollY;
     app.innerHTML = renderLibrary();
@@ -480,27 +497,17 @@ function render() {
   bleAfterRender();
 }
 
-/* ---------------- welcome ---------------- */
-function renderWelcome() {
-  const lib = S.server.library;
-  const dir = S.pendingDir || lib.dir || lib.defaultDir;
-  const folder = S.server.native
-    ? `<div class="folder">${ICON.folder}<code title="${esc(dir)}">${esc(dir)}</code><button class="btn small" data-action="choose-dir-welcome">${t('change')}</button></div>`
-    : `<div class="folder">${ICON.folder}<input id="dir-input" value="${esc(dir)}" placeholder="${esc(t('path_ph'))}" spellcheck="false"></div>`;
+/* ---------------- online fallback ---------------- */
+function renderOnlineError() {
   return `<div class="center-page"><div class="welcome">
     <img class="logo" src="/logo.svg" alt="">
-    <h1>${t('welcome_title')}</h1>
-    <p>${t('welcome_sub')}</p>
-    <div class="section-kicker">${t('folder_label')}</div>
-    <div class="sp8"></div>
-    ${folder}
-    <div class="facts">
-      <div><b>1,200+</b><span>${t('fact_plays')}</span></div>
-      <div><b>${t('about_n', '500 MB')}</b><span>${t('fact_size')}</span></div>
-      <div><b>${lib.free ? fmtBytes(lib.free) : t('unknown')}</b><span>${t('fact_free')}</span></div>
+    <h1>${t('online_err_title')}</h1>
+    <p>${t('online_err_sub')}</p>
+    ${S.catalogError ? `<div class="notice red">${esc(S.catalogError)}</div><div class="sp16"></div>` : ''}
+    <div class="actions">
+      <button class="btn primary" data-action="refresh-catalog">${t('retry')}</button>
+      <a class="btn ghost" href="#/settings">${t('open_settings')}</a>
     </div>
-    ${S.server.sync.phase === 'failed' ? `<div class="notice red">${esc(errText(S.server.sync.errorCode, S.server.sync.error))}</div><div class="sp16"></div>` : ''}
-    <div class="actions"><button class="btn primary large" data-action="welcome-start">${ICON.download} ${t('start_update')}</button></div>
   </div></div>`;
 }
 
@@ -607,15 +614,16 @@ function renderLibrary() {
   const st = S.server;
   let banner = '';
   if (st.sync.running && st.sync.phase === 'firmware') banner = `<div class="banner green"><p>${t('browse_while')}</p><button class="btn soft small" data-action="open-sync">${t('sync_title')}</button></div>`;
-  else if (!st.sync.running && st.update.available) banner = `<div class="banner"><p>${t('banner_update', st.update.changes)}</p><button class="btn soft small" data-action="start-sync">${t('update_now')}</button></div>`;
-  else if (!st.sync.running && !st.library.complete) banner = `<div class="banner"><p>${t('banner_incomplete')}</p><button class="btn soft small" data-action="start-sync">${t('continue_update')}</button></div>`;
+  else if (st.library.hasIndex && !st.sync.running && st.update.available) banner = `<div class="banner"><p>${t('banner_update', st.update.changes)}</p><button class="btn soft small" data-action="start-sync">${t('update_now')}</button></div>`;
+  else if (st.library.hasIndex && !st.sync.running && !st.library.complete) banner = `<div class="banner"><p>${t('banner_incomplete')}</p><button class="btn soft small" data-action="start-sync">${t('continue_update')}</button></div>`;
 
   const devFilter = `<div class="segmented device-filter">${['all', 'motion', 'standard'].map(k => `<button class="${(v.device || 'all') === k ? 'active' : ''}" data-action="device-filter" data-device="${k}">${t('dev_filter_' + k)}</button>`).join('')}</div>`;
+  const refreshBtn = !st.library.hasIndex ? `<button class="btn ghost small" data-action="refresh-catalog" ${S.catalogLoading ? 'disabled' : ''}>↻ ${t('refresh_online')}</button>` : '';
   return `<div class="library">${sidebar}<section class="content">
     ${banner}
     <div class="page-head"><div>
       <h1>${t('hero_title')} <small><b>${listed}</b> ${t('hero_count')}</small></h1>
-      <p>${t('hero_sub')}</p></div>
+      <p>${t('hero_sub')}</p></div>${refreshBtn}
     </div>
     ${showFeatured ? renderFeatured() : ''}
     ${tabs.length ? `<div class="tabs"><button class="${v.tab === 'all' ? 'active' : ''}" data-action="tab" data-tab="all">${t('tab_all')}</button>${tabs.map(x => `<button class="${v.tab === x.key ? 'active' : ''}" data-action="tab" data-tab="${esc(x.key)}">${esc(pick(x.name))}<small>${x.ids.length}</small></button>`).join('')}</div>` : ''}
@@ -1153,13 +1161,14 @@ function renderSettings() {
     <section class="panel">
       <h2>${t('s_data')}</h2><p>${t('s_data_sub')}</p>
       <dl class="kv">
+        <dt>${t('mode_label')}</dt><dd>${lib.hasIndex ? t('mode_offline') : t('mode_online')}</dd>
         <dt>${t('last_sync')}</dt><dd>${lib.hasIndex ? fmtTime(lib.syncedAt) : t('never')}</dd>
         <dt>${t('plays_ready')}</dt><dd>${lib.hasIndex ? `${lib.ready} / ${lib.plays}` : '—'}</dd>
-        <dt>${t('status')}</dt><dd>${lib.hasIndex ? (lib.complete ? t('complete') : t('incomplete')) : '—'}</dd>
+        <dt>${t('status')}</dt><dd>${lib.hasIndex ? (lib.complete ? t('complete') : t('incomplete')) : t('mode_online')}</dd>
       </dl>
       <div class="buttons">
-        <button class="btn" data-action="check-update" ${st.sync.running || !lib.hasIndex ? 'disabled' : ''}>${t('check_update')}</button>
-        <button class="btn primary" data-action="start-sync" ${st.sync.running || !lib.dir ? 'disabled' : ''}>${t('update_now')}</button>
+        ${lib.hasIndex ? `<button class="btn" data-action="check-update" ${st.sync.running ? 'disabled' : ''}>${t('check_update')}</button>` : ''}
+        <button class="btn primary" data-action="start-sync" ${st.sync.running ? 'disabled' : ''}>${lib.hasIndex ? t('update_now') : t('offline_download')}</button>
         <span class="inline-note">${esc(updateLine)}</span>
       </div>
     </section>
@@ -1361,6 +1370,13 @@ const actions = {
     if (p && !p.ready) requestFetch(p.slug);
     else startPortScan();
   },
+  'refresh-catalog': async () => {
+    if (S.catalogLoading) return;
+    S.catalogLoading = true;
+    render();
+    await loadCatalog(true);
+    render();
+  },
   'fetch-retry': () => { requestFetch(S.flash.slug); updateModal(); },
   'pick-port': el => { S.flash.port = el.value; updateModal(); },
   'scan-ports': () => { S.flash.ports = null; updateModal(); scanPorts(); },
@@ -1468,6 +1484,7 @@ async function poll(forceRender) {
   const catalogChanged = key !== S.catalogKey;
   if (catalogChanged) {
     S.catalogKey = key;
+    if (first) { S.catalogLoading = true; render(); }
     await loadCatalog();
   }
   if (st.ready !== S.readyVersion) {
@@ -1487,15 +1504,10 @@ async function poll(forceRender) {
   const syncFinished = lastSyncRunning && !st.sync.running;
   lastSyncRunning = st.sync.running;
   const r = parseRoute();
-  const stillWelcome = !st.library.hasIndex && r.name === 'library';
   if (first || forceRender || catalogChanged || syncFinished || (prev && prev.language !== st.language)) {
     render();
   } else {
     renderTopRight();
-    if (stillWelcome && st.sync.running) {
-      const inline = $('#sync-inline');
-      if (inline) { inline.innerHTML = syncBody(); applyWidths(inline); } else render();
-    }
     if (S.modal === 'sync' || S.modal === 'flash') updateModal();
     if (r.name === 'tools') updateRestore();
     if (r.name === 'settings') updateBatch();

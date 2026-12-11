@@ -32,11 +32,12 @@ func (c *Core) PlanWirelessWithCaps(slug string, allowIDVault, allowRelocatorV2 
 	if _, err := c.Play(slug); err != nil {
 		return WirelessPlan{}, fail("other", err)
 	}
-	sha, size, ok := syncer.LocalFirmware(c.Library(), slug)
+	lib := c.EffectiveLibrary()
+	sha, size, ok := syncer.LocalFirmware(lib, slug)
 	if !ok {
 		return WirelessPlan{}, fail("not_ready", errors.New("firmware not downloaded"))
 	}
-	url, err := c.Sync.FirmwareURL(c.Settings.Get().LibraryDir, slug)
+	url, err := c.Sync.FirmwareURL(lib.Root, slug)
 	if err != nil {
 		if errors.Is(err, syncer.ErrNoFirmware) {
 			return WirelessPlan{}, fail("no_firmware", err)
@@ -46,7 +47,7 @@ func (c *Core) PlanWirelessWithCaps(slug string, allowIDVault, allowRelocatorV2 
 	if !strings.HasPrefix(url, "https://") {
 		return WirelessPlan{}, fail("wireless_image", errors.New("the firmware URL is not HTTPS"))
 	}
-	b, err := os.ReadFile(c.Library().FirmwarePath(slug))
+	b, err := os.ReadFile(lib.FirmwarePath(slug))
 	if err != nil {
 		return WirelessPlan{}, fail("not_ready", err)
 	}
