@@ -43,7 +43,7 @@ Object.assign(I18N.en, {
   c_confirm_delete: 'Delete this comment?', c_login_to_comment: 'Sign in to comment', c_avg: (a, n) => `${a} · ${n} reviews`,
   me_title: 'Me', me_loading: 'Loading your account…', me_signin_title: 'Sign in to the community', me_signin_lead: 'Like and save plays, and see your install history. Same account as the website.',
   followers: n => `${n} followers`, me_profile: 'Edit profile',
-  me_messages: 'Messages', me_mine: 'My plays', me_fav: 'Saved', me_likes: 'Liked', me_history: 'Install history',
+  me_messages: 'Messages', me_mine: 'My Apps', me_fav: 'Saved', me_likes: 'Liked', me_history: 'History',
   me_account: 'Account settings', me_account_sub: 'Manage phone, email or password on the website', me_settings_sub: 'Library, backups, region, language, about',
   terms_title: 'Terms of Service', privacy_title: 'Privacy Policy',
   me_empty: 'Nothing here yet.', me_unavailable: 'Removed', has_update: 'New version available', loading: 'Loading…',
