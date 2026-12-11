@@ -104,9 +104,9 @@ func TestInspectRecoveryRelocatorV2Features(t *testing.T) {
 		{1, 2, 0x9000, 0x6000, "nvs", 0},
 		{1, 0, 0x10000, 0x2000, "otadata", 0},
 		{0, 0x10, 0x20000, 0x300000, "ota_0", 0},
-		{0, 0x11, 0x320000, 0x400000, "ota_1", 0},         // overlaps cardid & recovery -> dropped
-		{1, 0x82, 0x800000, 0x400000, "big_spiffs", 0},    // >8 MiB and post-EOF empty -> dropped
-		{1, 0x83, 0x720000, 0xE0000, "littlefs", 0},       // empty runtime FS -> relocated & trimmed
+		{0, 0x11, 0x320000, 0x400000, "ota_1", 0},      // overlaps cardid & recovery -> dropped
+		{1, 0x82, 0x800000, 0x400000, "big_spiffs", 0}, // >8 MiB and post-EOF empty -> dropped
+		{1, 0x83, 0x720000, 0xE0000, "littlefs", 0},    // empty runtime FS -> relocated & trimmed
 	}
 	img := mergedAt(parts, 0x20000, appImage(1000), 0x20000+2000)
 	got, err := InspectRecovery(img, "")

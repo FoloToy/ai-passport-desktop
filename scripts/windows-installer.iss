@@ -5,19 +5,35 @@
   #error OutputDir is required
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.10.0"
+  #define AppVersion "0.10.1"
 #endif
-#define AppTitle "AI Passport"
-#define ExeName "AI Passport.exe"
+#ifndef AppTitle
+  #define AppTitle "AI Passport"
+#endif
+#ifndef ExeName
+  #define ExeName "AI Passport.exe"
+#endif
+#ifndef AppIdVal
+  #define AppIdVal "{{6C1F1C38-2E57-4E1B-9C0B-2F5D3A9F7A41}"
+#endif
+#ifndef AppPublisherURL
+  #define AppPublisherURL "https://ai-passport.folotoy.cn/plays/"
+#endif
+#ifndef InstallFolder
+  #define InstallFolder "AI Passport"
+#endif
+#ifndef OutputBase
+  #define OutputBase "AI-Passport-" + AppVersion + "-Windows-x64-Setup"
+#endif
 
 [Setup]
-AppId={{6C1F1C38-2E57-4E1B-9C0B-2F5D3A9F7A41}
+AppId={#AppIdVal}
 AppName={#AppTitle}
 AppVersion={#AppVersion}
 AppPublisher=FoloToy
-AppPublisherURL=https://ai-passport.folotoy.cn/plays/
-DefaultDirName={localappdata}\Programs\FoloToy\AI Passport
-; Same AppId as before 0.9, so this upgrades the old "AI Passport 玩法社区" in place; move it to the new folder.
+AppPublisherURL={#AppPublisherURL}
+DefaultDirName={localappdata}\Programs\FoloToy\{#InstallFolder}
+; Same AppId as before 0.9 for CN, so CN upgrades the old "AI Passport 玩法社区" in place; move it to the new folder.
 UsePreviousAppDir=no
 UsePreviousGroup=no
 DefaultGroupName={#AppTitle}
@@ -27,7 +43,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#OutputDir}
-OutputBaseFilename=AI-Passport-{#AppVersion}-Windows-x64-Setup
+OutputBaseFilename={#OutputBase}
 #ifdef IconFile
 SetupIconFile={#IconFile}
 #endif
@@ -39,11 +55,13 @@ UninstallDisplayName={#AppTitle}
 CloseApplications=yes
 RestartApplications=no
 
+#if InstallFolder == "AI Passport"
 ; Up to 0.8 the app was "AI Passport 玩法社区" (AIPassportPlays.exe) in "AI Passport Plays".
 [InstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Programs\FoloToy\AI Passport Plays"
 Type: filesandordirs; Name: "{userprograms}\AI Passport 玩法社区"
 Type: files; Name: "{userdesktop}\AI Passport 玩法社区.lnk"
+#endif
 
 [Files]
 Source: "{#PackageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

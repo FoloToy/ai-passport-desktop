@@ -467,7 +467,7 @@ func (c *Core) SetOrigin(origin string) error {
 		return fail("request", errors.New("invalid region origin"))
 	}
 	storeVal := origin
-	if storeVal == settings.OriginCN {
+	if storeVal == settings.DefaultOrigin() {
 		storeVal = ""
 	}
 	if _, err := c.Settings.Update(func(s *settings.Settings) { s.Origin = storeVal }); err != nil {
@@ -476,6 +476,7 @@ func (c *Core) SetOrigin(origin string) error {
 	if c.Sync != nil && c.Sync.Client != nil {
 		c.Sync.Client.Origin = origin
 	}
+	c.Invalidate()
 	return nil
 }
 

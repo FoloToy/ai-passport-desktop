@@ -864,10 +864,10 @@ func planLayoutResult(
 			capDirect = shrunk
 		}
 		type attempt struct {
-			cap      int
-			compact  bool
-			trim     bool
-			cond     bool
+			cap     int
+			compact bool
+			trim    bool
+			cond    bool
 		}
 		attempts := []attempt{
 			{DirectAppLimit, false, false, true},

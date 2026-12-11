@@ -15,6 +15,29 @@ const (
 	OriginGlobal = "https://ai-passport.folotoy.com"
 )
 
+// BuildEdition is set at link time ("cn" by default, or "global" for the
+// international build via -ldflags "-X .../pkg/settings.BuildEdition=global").
+var BuildEdition = "cn"
+
+// IsGlobalBuild reports whether this binary was built as the Global edition.
+func IsGlobalBuild() bool { return BuildEdition == "global" }
+
+// DefaultOrigin returns the build's default community site origin.
+func DefaultOrigin() string {
+	if IsGlobalBuild() {
+		return OriginGlobal
+	}
+	return OriginCN
+}
+
+// ProductName returns the build's display name ("AI Passport" or "AI Passport Global").
+func ProductName() string {
+	if IsGlobalBuild() {
+		return AppNameGlobal
+	}
+	return AppName
+}
+
 type Settings struct {
 	// LibraryDir is where plays, images and firmware are stored. Empty until the user confirms one.
 	LibraryDir string `json:"libraryDir"`
@@ -22,16 +45,19 @@ type Settings struct {
 	Language string `json:"language"`
 	// BackupDir keeps factory-restore backups and identity-area copies. Empty means DefaultBackupDir.
 	BackupDir string `json:"backupDir,omitempty"`
-	// Origin is the community site origin ("" defaults to OriginCN; or OriginGlobal).
+	// Origin is the community site origin ("" defaults to DefaultOrigin()).
 	Origin string `json:"origin,omitempty"`
 }
 
-// EffectiveOrigin returns the configured origin, defaulting to OriginCN.
+// EffectiveOrigin returns the configured origin, defaulting to DefaultOrigin().
 func (c Settings) EffectiveOrigin() string {
 	if c.Origin == OriginGlobal {
 		return OriginGlobal
 	}
-	return OriginCN
+	if c.Origin == OriginCN {
+		return OriginCN
+	}
+	return DefaultOrigin()
 }
 
 // DefaultBackupDir matches the standalone factory restore tool, so earlier backups stay together.
@@ -43,6 +69,9 @@ func DefaultBackupDir() string {
 	root := filepath.Join(home, "Documents")
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		root = home
+	}
+	if IsGlobalBuild() {
+		return filepath.Join(root, "FoloToy Factory Backups")
 	}
 	return filepath.Join(root, "FoloToy恢复出厂备份")
 }

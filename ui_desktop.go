@@ -16,9 +16,10 @@ import (
 // Linux through WebKitGTK; build Linux with -tags gtk3, see scripts/package-linux.sh).
 func runUI(server *desktop.Server, flash *flasher.Manager, sync *syncer.Manager) {
 	prepareLinuxDisplay() // before GTK starts
+	title := appTitle()
 	app := application.New(application.Options{
-		Name:        appTitle,
-		Description: "Offline AI Passport play library and flasher",
+		Name:        title,
+		Description: "AI Passport desktop client and flasher",
 		Icon:        assets.Icon,
 		Assets:      application.AssetOptions{Handler: server},
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
@@ -26,7 +27,7 @@ func runUI(server *desktop.Server, flash *flasher.Manager, sync *syncer.Manager)
 		OnShutdown:  sync.Cancel,
 	})
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: appTitle, Width: 1280, Height: 860, MinWidth: 980, MinHeight: 680, URL: "/",
+		Title: title, Width: 1280, Height: 860, MinWidth: 980, MinHeight: 680, URL: "/",
 		BackgroundColour: application.NewRGB(12, 12, 13),
 	})
 	server.ChooseDir = func(title, current string) (string, error) {

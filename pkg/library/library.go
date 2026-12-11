@@ -42,34 +42,34 @@ type Firmware struct {
 
 // Play is the normalized record the UI reads. Paths are relative to the library root.
 type Play struct {
-	ID            int      `json:"id"`
-	Slug          string   `json:"slug"`
-	Source        string   `json:"source"`
-	RevisionID    int      `json:"revisionId"`
-	Title         Text     `json:"title"`
-	Description   Text     `json:"description"`
-	Instructions  Text     `json:"instructions"`
-	Changelog     Text     `json:"changelog"`
-	Category      string   `json:"category"`
+	ID               int      `json:"id"`
+	Slug             string   `json:"slug"`
+	Source           string   `json:"source"`
+	RevisionID       int      `json:"revisionId"`
+	Title            Text     `json:"title"`
+	Description      Text     `json:"description"`
+	Instructions     Text     `json:"instructions"`
+	Changelog        Text     `json:"changelog"`
+	Category         string   `json:"category"`
 	Tags             []string `json:"tags"`
 	SupportedDevices []string `json:"supportedDevices,omitempty"`
 	MotionOnly       bool     `json:"motionOnly,omitempty"`
 	MustPlay         bool     `json:"mustPlay"`
-	MultiDevice   bool     `json:"multiDevice"`
-	ChildFriendly bool     `json:"childFriendly"`
-	Official      bool     `json:"official"`
-	Author        Author   `json:"author"`
-	PublishedAt   string   `json:"publishedAt"`
-	UpdatedAt     string   `json:"updatedAt,omitempty"`
-	Downloads     int      `json:"downloads"`
-	Hearts        int      `json:"hearts"`
-	Favorites     int      `json:"favorites"`
-	Comments      int      `json:"comments"`
-	Views         int      `json:"views"`
-	Cover         string   `json:"cover,omitempty"`
-	Thumb         string   `json:"thumb,omitempty"`
-	Gallery       []string `json:"gallery"`
-	Firmware      Firmware `json:"firmware"`
+	MultiDevice      bool     `json:"multiDevice"`
+	ChildFriendly    bool     `json:"childFriendly"`
+	Official         bool     `json:"official"`
+	Author           Author   `json:"author"`
+	PublishedAt      string   `json:"publishedAt"`
+	UpdatedAt        string   `json:"updatedAt,omitempty"`
+	Downloads        int      `json:"downloads"`
+	Hearts           int      `json:"hearts"`
+	Favorites        int      `json:"favorites"`
+	Comments         int      `json:"comments"`
+	Views            int      `json:"views"`
+	Cover            string   `json:"cover,omitempty"`
+	Thumb            string   `json:"thumb,omitempty"`
+	Gallery          []string `json:"gallery"`
+	Firmware         Firmware `json:"firmware"`
 	// Ready is true when firmware.bin is present and verified.
 	Ready bool `json:"ready"`
 	// Downloadable is true when the community publishes a firmware for this play.
@@ -93,16 +93,16 @@ type Topic struct {
 }
 
 type Index struct {
-	Version         int        `json:"version"`
-	Origin          string     `json:"origin"`
-	SyncedAt        time.Time  `json:"syncedAt"`
-	Complete        bool       `json:"complete"`
+	Version         int            `json:"version"`
+	Origin          string         `json:"origin"`
+	SyncedAt        time.Time      `json:"syncedAt"`
+	Complete        bool           `json:"complete"`
 	Taxonomy        string         `json:"taxonomy,omitempty"`
 	Categories      []Category     `json:"categories"`
 	DeviceCounts    map[string]int `json:"deviceCounts,omitempty"`
 	Topics          []Topic        `json:"topics"`
-	Recommendations []int      `json:"recommendations"`
-	Plays           []Play     `json:"plays"`
+	Recommendations []int          `json:"recommendations"`
+	Plays           []Play         `json:"plays"`
 }
 
 // Categories mirrors the sidebar of the community site. The API returns keys and counts only.
