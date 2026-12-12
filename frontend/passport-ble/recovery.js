@@ -61,10 +61,10 @@ export function parseInfo(b) {
 
 /** Throws with a user-facing message when the installer cannot be used. */
 export function requireUsable(info) {
-  if (!(info.protocol >= 4 && info.verified)) throw new BleError(tr('这台设备的安装器版本过旧，请先用数据线安装最新的小程序玩法安装器', 'The installer on this device is out of date. Install the latest Wireless Installer with a USB-C cable first.'), 'installer_old');
+  if (!(info.protocol >= 4 && info.verified)) throw new BleError(tr('这台设备的安装器版本过旧，请先用数据线安装最新的无线安装器', 'The installer on this device is out of date. Install the latest Wireless Installer with a USB-C cable first.'), 'installer_old');
   if (info.flashSize < 8 * 1024 * 1024) throw new BleError(tr('设备闪存小于 8 MB', 'Device flash is smaller than 8 MB'));
   if (info.netcfgOffset !== 0x6bc000 || info.recoveryOffset !== 0x6c0000) throw new BleError(tr('安装器分区布局不受支持', "Installer partition layout isn't supported"));
-  if (!info.layoutOk) throw new BleError(tr('设备里的安装器不完整，请用数据线重新安装小程序玩法安装器', 'The installer on the device is incomplete. Reinstall Wireless Installer with a USB-C cable.'), 'installer_old');
+  if (!info.layoutOk) throw new BleError(tr('设备里的安装器不完整，请用数据线重新安装无线安装器', 'The installer on the device is incomplete. Reinstall Wireless Installer with a USB-C cable.'), 'installer_old');
 }
 
 export function parseStatus(b) {
