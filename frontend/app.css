@@ -53,12 +53,12 @@ img { display: block; }
 }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 900; letter-spacing: 0.02em; font-size: 17px; }
 .brand em { color: var(--green); font-style: normal; }
-.topnav { display: flex; justify-content: center; gap: 6px; }
-.topnav a { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 10px; color: #d7dad4; font-weight: 500; --wails-draggable: no-drag; position: relative; }
-.topnav a:hover { background: var(--panel); }
+.topnav { display: inline-flex; justify-self: center; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
+.topnav a { display: inline-flex; align-items: center; gap: 7px; padding: 7px 16px; border-radius: 999px; color: var(--muted); font-weight: 600; font-size: 13.5px; --wails-draggable: no-drag; position: relative; transition: background 0.15s, color 0.15s; }
+.topnav a:hover { background: var(--panel-2); color: var(--text); }
 .topnav a.active { background: var(--green-bg); color: var(--green); }
-.nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; margin-left: 2px; }
-.device-icon { flex: none; display: inline-block; vertical-align: middle; }
+.nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); display: inline-block; margin-left: 2px; }
+.device-icon, .nav-icon { flex: none; display: inline-block; vertical-align: middle; }
 .topright { display: flex; align-items: center; gap: 10px; --wails-draggable: no-drag; }
 .lang-toggle { padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 12px; letter-spacing: 0.06em; border: 1px solid var(--line); }
 .lang-toggle:hover { color: var(--text); border-color: var(--line-strong); }
@@ -472,8 +472,9 @@ button.link { background: none; border: 0; padding: 0; color: var(--green); font
 .list-row.off { cursor: default; opacity: 0.6; }
 .list-row.off:hover { background: none; }
 .list-row > span:first-child { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.list-row > .icon-badge + span { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .list-row small { color: var(--muted); font-size: 12.5px; }
-.list-row > small { flex: 1; text-align: right; }
+.list-row > small { flex: 0 0 auto; text-align: right; }
 .list-row i { font-style: normal; color: var(--muted-2); font-size: 16px; }
 .list-row.danger { color: var(--red); }
 .badge { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--red); color: #fff; font-size: 12px; text-align: center; }
@@ -491,6 +492,47 @@ button.link { background: none; border: 0; padding: 0; color: var(--green); font
 .device-hero h1 { margin: 0 0 4px; }
 .device-hero .lead { margin: 0; color: var(--muted); }
 .device-hero-icon { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; flex: none; background: var(--green-bg); border: 1px solid var(--green-line); color: var(--green); }
+.settings.device-page { max-width: 980px; }
+.device-conn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.device-conn-grid > .panel { margin-bottom: 0; display: flex; flex-direction: column; }
+.device-conn-grid > .panel .buttons { margin-top: auto; padding-top: 14px; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 22px 2px 12px; }
+.section-head h2 { margin: 0; font-size: 17px; }
+.section-head span { color: var(--muted); font-size: 12.5px; }
+.tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.tool-tile {
+  display: flex; align-items: flex-start; gap: 12px; padding: 15px 16px;
+  border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
+  text-align: left; color: var(--text); transition: border-color 0.15s, background 0.15s;
+}
+.tool-tile:hover:not(.off) { border-color: var(--line-strong); background: var(--panel-2); }
+.tool-tile.off { opacity: 0.55; cursor: not-allowed; }
+.tool-tile-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.tool-tile-text b { font-size: 14px; font-weight: 600; line-height: 1.35; }
+.tool-tile-text small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.icon-badge { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; flex: none; }
+.icon-badge.sm { width: 32px; height: 32px; border-radius: 9px; }
+.icon-badge.green { background: var(--green-bg); color: var(--green); }
+.icon-badge.cyan { background: var(--cyan-bg); color: var(--cyan); }
+.icon-badge.purple { background: rgba(167, 139, 250, 0.14); color: #b9a4ff; }
+.icon-badge.amber { background: rgba(245, 183, 66, 0.14); color: var(--amber); }
+.icon-badge.red { background: var(--red-bg); color: var(--red); }
+.icon-badge.muted { background: var(--panel-2); color: var(--muted); }
+.panel.highlight { border-color: var(--green-line); background: linear-gradient(135deg, rgba(32, 228, 124, 0.08), var(--panel) 55%); }
+.me-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.me-tile {
+  display: flex; align-items: center; gap: 12px; padding: 14px 16px;
+  border-radius: 16px; background: var(--panel); border: 1px solid var(--line);
+  color: var(--text); font-weight: 600; font-size: 14.5px; transition: border-color 0.15s, background 0.15s;
+}
+.me-tile:hover { border-color: var(--line-strong); background: var(--panel-2); }
+@media (max-width: 860px) {
+  .device-conn-grid { grid-template-columns: 1fr; }
+  .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .tool-grid, .me-grid { grid-template-columns: 1fr; }
+}
 .dev-row-icon { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; flex: none; background: var(--panel-2); color: var(--green); }
 .list-row > .dev-row-icon { flex: none; }
 .list-row > .dev-row-icon + span { flex: 1; display: flex; flex-direction: column; min-width: 0; }
