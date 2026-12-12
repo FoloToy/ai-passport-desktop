@@ -494,7 +494,7 @@ function renderTopRight() {
   } else if (st.update.available && st.library.hasIndex) {
     pill = `<button class="pill amber" data-action="start-sync"><span class="dot"></span>${t('update_available')} · ${t('update_now')}</button>`;
   }
-  $('#topright').innerHTML = `${pill}${accountButton()}<button class="lang-toggle" data-action="toggle-lang" title="Language">${lang === 'zh' ? 'EN' : '中文'}</button>`;
+  $('#topright').innerHTML = pill;
   applyWidths($('#topright'));
 }
 
