@@ -655,7 +655,6 @@ function renderLibrary() {
   const st = S.server;
   let banner = '';
   if (st.sync.running && st.sync.phase === 'firmware') banner = `<div class="banner green"><p>${t('browse_while')}</p><button class="btn soft small" data-action="open-sync">${t('sync_title')}</button></div>`;
-  else if (st.library.hasIndex && !st.sync.running && st.update.available) banner = `<div class="banner"><p>${t('banner_update', st.update.changes)}</p><button class="btn soft small" data-action="start-sync">${t('update_now')}</button></div>`;
   else if (st.library.hasIndex && !st.sync.running && !st.library.complete) banner = `<div class="banner"><p>${t('banner_incomplete')}</p><button class="btn soft small" data-action="start-sync">${t('continue_update')}</button></div>`;
 
   const devFilter = `<div class="segmented device-filter">${['all', 'motion', 'standard'].map(k => `<button class="${(v.device || 'all') === k ? 'active' : ''}" data-action="device-filter" data-device="${k}">${t('dev_filter_' + k)}</button>`).join('')}</div>`;
