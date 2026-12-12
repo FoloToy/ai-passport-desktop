@@ -149,6 +149,12 @@ ESP_REAL_BACKUP_DIR=<目录> go test -count=1 -v -run TestRealDeviceBackup ./pkg
 
 步骤、要改版本号的位置、各平台怎么打包、发布说明怎么写，见 [docs/RELEASE.md](docs/RELEASE.md)。Release 页面只保留最新的一个版本。所有版本的安装包另存在火山引擎 TOS 上，由 `scripts/publish-tos.py` 上传，官网下载页（`/tools/desktop-app/`）读取那里的 `releases.json`。
 
+### macOS 正式签名与 Apple 公证
+
+- **签名证书备份**：公司私有仓库 `FoloToy/ai-passport-signing`（`macos/` 目录），包含 `Developer ID Application: Shanghai SiliconPear Technology Co., Ltd. (HPYNNJMU98)` 的 `.p12`、密码与 `notarytool` API Key。**严禁将任何证书、私钥或密码提交到本公开仓库。**
+- **GitHub Actions Secrets**：`MACOS_SIGN_P12_BASE64`、`MACOS_SIGN_P12_PASSWORD`、`APPLE_NOTARY_KEY_BASE64`、`APPLE_NOTARY_KEY_ID`、`APPLE_NOTARY_ISSUER_ID`。
+- **本地打包**：钥匙串中已导入上述 Developer ID 证书时，`scripts/package-mac.sh` 会自动使用 Hardened Runtime（`scripts/mac-entitlements.plist`）签名；同时传入 `APPLE_NOTARY_KEY_PATH` / `APPLE_NOTARY_KEY_ID` / `APPLE_NOTARY_ISSUER_ID` 会自动执行 `notarytool submit --wait`、`stapler staple` 与 `spctl` 校验。未安装证书的开发者本机会自动回退至临时自签名（`-`）。
+
 ## 还没验证的部分（改相关代码时要特别小心）
 
 - 刷入玩法和恢复出厂的**写入流程还没有在真机上跑过**（只在 QEMU 上验证）；读、备份、两种自动重启已在真机验证。

@@ -1,8 +1,16 @@
 #!/bin/bash
 # Build "AI Passport.app" (EDITION=cn, default) or "AI Passport Global.app" (EDITION=global)
 # for Apple Silicon (arm64), Intel (x86_64) and a Universal app holding both, each as its own DMG.
-# Runs on either kind of Mac: the other architecture is cross-compiled with clang -arch.
-# Env: EDITION (cn|global, default cn), PLAYS_DIST (output dir), ALLOW_DIRTY=1 (skip clean-tree check).
+# Signs with Developer ID Application (Hardened Runtime + timestamp) and notarizes/staples each DMG
+# when a Developer ID identity and notary credentials are available.
+# Env:
+#   EDITION (cn|global, default cn)
+#   PLAYS_DIST (output dir, default dist)
+#   ALLOW_DIRTY=1 (skip clean-tree check)
+#   MACOS_SIGN_IDENTITY (Developer ID identity name or SHA-1; "-" forces ad-hoc; auto-detected if unset)
+#   REQUIRE_MACOS_SIGN=1 (fail if no Developer ID identity or notarization credentials are present)
+#   APPLE_NOTARY_KEY_PATH / APPLE_NOTARY_KEY_ID / APPLE_NOTARY_ISSUER_ID (enables notarytool + stapler)
+#   MAC_LABELS (optional space-separated subset of "arm64 x86_64 universal", default all three)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ "$(uname -s)" != Darwin ]; then echo 'Run this packager on macOS.' >&2; exit 1; fi
@@ -37,6 +45,34 @@ dest=$(cd "$dest" && pwd)
 if [ "${ALLOW_DIRTY:-0}" != 1 ] && [ -n "$(git status --porcelain)" ]; then
   echo "Commit the source tree before packaging (or set ALLOW_DIRTY=1)." >&2; exit 1
 fi
+
+# Resolve signing identity: explicit MACOS_SIGN_IDENTITY, else first Developer ID Application in keychain, else ad-hoc "-".
+sign_id=${MACOS_SIGN_IDENTITY:-}
+if [ -z "$sign_id" ]; then
+  sign_id=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/ { print $2; exit }' || true)
+fi
+if [ -z "$sign_id" ]; then
+  sign_id="-"
+fi
+
+notary_enabled=0
+if [ -n "${APPLE_NOTARY_KEY_PATH:-}" ] && [ -n "${APPLE_NOTARY_KEY_ID:-}" ] && [ -n "${APPLE_NOTARY_ISSUER_ID:-}" ]; then
+  if [ ! -f "$APPLE_NOTARY_KEY_PATH" ]; then
+    echo "APPLE_NOTARY_KEY_PATH does not exist: $APPLE_NOTARY_KEY_PATH" >&2; exit 1
+  fi
+  notary_enabled=1
+fi
+
+if [ "${REQUIRE_MACOS_SIGN:-0}" = 1 ]; then
+  if [ "$sign_id" = "-" ]; then
+    echo "REQUIRE_MACOS_SIGN=1 but no Developer ID Application identity was found." >&2; exit 1
+  fi
+  if [ "$notary_enabled" != 1 ]; then
+    echo "REQUIRE_MACOS_SIGN=1 but Apple notarization credentials are not configured." >&2; exit 1
+  fi
+fi
+
+echo "macOS signing identity: $sign_id (notarization: $notary_enabled)"
 
 go test ./...
 
@@ -92,9 +128,14 @@ package() {
 PLIST
   git rev-parse HEAD > "$app/Contents/Resources/source-commit.txt" 2>/dev/null || true
 
-  # No Developer ID yet: ad-hoc sign so the bundle is internally consistent.
-  codesign --force --deep --sign - "$app"
-  codesign --verify --deep --strict "$app"
+  if [ "$sign_id" = "-" ]; then
+    codesign --force --deep --sign - "$app"
+  else
+    codesign --force --deep --options runtime --timestamp \
+      --entitlements scripts/mac-entitlements.plist \
+      --sign "$sign_id" "$app"
+  fi
+  codesign --verify --deep --strict --verbose=2 "$app"
 
   local stage="$work/dmg-$label"
   mkdir -p "$stage"
@@ -102,6 +143,24 @@ PLIST
   ln -s /Applications "$stage/Applications"
   rm -f "$dmg"
   hdiutil create -quiet -volname "$app_name" -srcfolder "$stage" -ov -format UDZO "$dmg"
+
+  if [ "$sign_id" != "-" ]; then
+    codesign --force --timestamp --sign "$sign_id" "$dmg"
+    codesign --verify --strict --verbose=2 "$dmg"
+    if [ "$notary_enabled" = 1 ]; then
+      echo "Notarizing $(basename "$dmg")..."
+      xcrun notarytool submit "$dmg" \
+        --key "$APPLE_NOTARY_KEY_PATH" \
+        --key-id "$APPLE_NOTARY_KEY_ID" \
+        --issuer "$APPLE_NOTARY_ISSUER_ID" \
+        --wait
+      xcrun stapler staple "$dmg"
+      xcrun stapler validate "$dmg"
+      spctl --assess --type open --context context:primary-signature -vv "$dmg"
+    fi
+  fi
+
+  # Compute SHA-256 after signing and stapling so the checksum matches the final distributed DMG.
   (cd "$dest" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
   printf 'Packaged %s\n' "$dmg"
 }
@@ -109,6 +168,7 @@ PLIST
 # Self-test every architecture this Mac can run (x86_64 needs Rosetta on Apple Silicon).
 selftest() {
   local bin="$dest/$edition-$1/$app_name.app/Contents/MacOS/$exe"
+  if [ ! -x "$bin" ]; then return; fi
   if [ "$2" = x86_64 ] && [ "$(uname -m)" = arm64 ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
     echo "Skipping x86_64 self-test of $1: Rosetta is not installed."; return
   fi
@@ -118,7 +178,7 @@ selftest() {
   echo "$out" | grep -Fq "\"edition\":\"$edition\""
 }
 
-for label in arm64 x86_64 universal; do package "$label"; done
+for label in ${MAC_LABELS:-arm64 x86_64 universal}; do package "$label"; done
 selftest x86_64 x86_64
 selftest universal x86_64
 if [ "$(uname -m)" = arm64 ]; then
