@@ -1176,7 +1176,7 @@ function blufiPage() {
 }
 
 function renderBlufi() {
-  return `<div class="settings tools"><a class="btn ghost small" href="#/tools">‹ ${t('tools_title')}</a><div id="ble-page">${blufiPage()}</div></div>`;
+  return `<div class="settings tools"><a class="btn ghost small" href="#/device">‹ ${t('nav_device')}</a><div id="ble-page">${blufiPage()}</div></div>`;
 }
 
 /** The play page's wireless install button (only where this build has Bluetooth). */
@@ -1255,7 +1255,7 @@ Object.assign(actions, {
   'bf-connect': el => blufiConnect(el.dataset.id),
   'bf-again': () => { BL.blufi.stage = 'wifi'; BL.blufi.error = ''; bleChanged(); },
   'bf-other': () => { bleDisconnect(); BL.blufi = { stage: 'pick' }; bleChanged(); },
-  'bf-done': () => { bleDisconnect(); BL.blufi = { stage: 'pick' }; location.hash = '#/tools'; },
+  'bf-done': () => { bleDisconnect(); BL.blufi = { stage: 'pick' }; location.hash = '#/device'; },
 });
 
 document.addEventListener('change', ev => {

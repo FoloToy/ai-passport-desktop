@@ -59,3 +59,42 @@ test('Motion detection, device filter, cards, and canonical DeviceIcon SVG', () 
   assert.match(fallbackCard, /class="card-av av-t\d">B<\/span>/);
   assert.doesNotMatch(fallbackCard, /chip cyan/);
 });
+
+test('Top navigation has strictly 3 Android-style tabs with icons (Device, Plays, Me)', () => {
+  let navHtml = '';
+  let route = { name: 'library' };
+  const ctx = vm.createContext({
+    $: sel => (sel === '#topnav' ? { set innerHTML(v) { navHtml = v; } } : {}),
+    parseRoute: () => route,
+    libraryHash: () => '#/',
+    renderTopRight: () => {},
+    t: k => ({ nav_device: '设备', nav_plays: '玩法', nav_me: '我的' }[k] || k),
+    S: { appUpdate: { data: { available: true } } },
+  });
+  vm.runInContext(extract('deviceIconSvg'), ctx);
+  vm.runInContext(extract('playsIconSvg'), ctx);
+  vm.runInContext(extract('meIconSvg'), ctx);
+  vm.runInContext(extract('renderTop'), ctx);
+
+  ctx.renderTop();
+  const links = navHtml.match(/<a\b[^>]*>[\s\S]*?<\/a>/g) || [];
+  assert.equal(links.length, 3, 'exactly 3 top nav tabs');
+  assert.match(links[0], /href="#\/device"/);
+  assert.match(links[0], /class="device-icon"/);
+  assert.match(links[0], /<span>设备<\/span>/);
+  assert.match(links[1], /class="active"/);
+  assert.match(links[1], /class="nav-icon"/);
+  assert.match(links[1], /<span>玩法<\/span>/);
+  assert.match(links[2], /href="#\/me"/);
+  assert.match(links[2], /class="nav-icon"/);
+  assert.match(links[2], /<span>我的<\/span>/);
+  assert.match(links[2], /class="nav-dot"/);
+  assert.doesNotMatch(navHtml, /href="#\/tools"/);
+
+  // Tools sub-routes keep the Device tab active
+  route = { name: 'tools', tool: 'restore' };
+  ctx.renderTop();
+  const toolLinks = navHtml.match(/<a\b[^>]*>[\s\S]*?<\/a>/g) || [];
+  assert.match(toolLinks[0], /class="active"/);
+  assert.doesNotMatch(toolLinks[1], /class="active"/);
+});

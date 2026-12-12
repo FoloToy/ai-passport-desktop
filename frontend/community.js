@@ -454,16 +454,19 @@ function renderMe() {
   let account;
   if (u === undefined) account = `<section class="panel"><p class="hint">${t('me_loading')}</p></section>`;
   else if (!u) {
-    account = `<section class="panel me-signin"><h2>${t('me_signin_title')}</h2><p>${t('me_signin_lead')}</p>
+    account = `<section class="panel me-signin highlight"><h2>${t('me_signin_title')}</h2><p>${t('me_signin_lead')}</p>
       <button class="btn primary large" data-action="login">${t('sign_in')}</button></section>`;
   } else {
     const av = u.avatarUrl ? `<img class="me-avatar" src="${esc(siteUrl(u.avatarUrl))}" alt="">` : `<span class="me-avatar">${esc(userName(u).slice(0, 1).toUpperCase())}</span>`;
     const sub = [u.maskedPhone || u.email, typeof u.followers === 'number' ? t('followers', u.followers) : ''].filter(Boolean).join(' · ');
-    account = `<section class="panel me-head">${av}<div><h2>${esc(userName(u))}</h2><p>${esc(sub)}</p></div>
+    account = `<section class="panel me-head highlight">${av}<div><h2>${esc(userName(u))}</h2><p>${esc(sub)}</p></div>
       <button class="btn ghost small" data-action="open-site" data-target="account">${t('me_profile')} ↗</button></section>`;
   }
-  const row = (k, extra = '') => `<a class="list-row" href="#/me/${k}" ${u ? '' : 'data-action="login"'}><span>${t('me_' + k)}</span>${extra}<i>›</i></a>`;
-  const lists = `<section class="panel list-card">${row('messages', C.unread ? `<span class="badge">${C.unread}</span>` : '')}${row('mine')}${row('fav')}${row('likes')}${row('history')}</section>`;
+  const tile = (k, icon, tone) => `<a class="me-tile" href="#/me/${k}" ${u ? '' : 'data-action="login"'}><span class="icon-badge ${tone}">${icon}</span><b>${t('me_' + k)}</b></a>`;
+  const grid = `<div class="me-grid">${tile('mine', ICON.apps, 'green')}${tile('fav', ICON.star, 'purple')}${tile('likes', ICON.heartLg, 'red')}${tile('history', ICON.history, 'cyan')}</div>`;
+  const messagesCard = `<section class="panel list-card">
+    <a class="list-row" href="#/me/messages" ${u ? '' : 'data-action="login"'}><span class="icon-badge cyan sm">${ICON.mail}</span><span><b>${t('me_messages')}</b></span>${C.unread ? `<span class="badge">${C.unread}</span>` : ''}<i>›</i></a>
+  </section>`;
   const tl = lang === 'en' ? 'terms-en' : 'terms', pl = lang === 'en' ? 'privacy-en' : 'privacy';
   const au = S.appUpdate;
   const up = au && au.data;
@@ -472,14 +475,14 @@ function renderMe() {
     : au && au.checked ? `<small>${t('app_update_latest')}</small>`
     : `<small>v${esc(S.server ? S.server.version : '')}</small>`;
   const settings = `<section class="panel list-card">
-    ${u ? `<a class="list-row" href="#" data-action="open-site" data-target="account"><span>${t('me_account')}</span><small>${t('me_account_sub')}</small><i>↗</i></a>` : ''}
-    <a class="list-row" href="#/settings"><span>${t('nav_settings')}</span><small>${t('me_settings_sub')}</small><i>›</i></a>
-    <button class="list-row" data-action="check-app-update"><span>${t('app_update_check')}</span>${upRight}<i>›</i></button>
-    <a class="list-row" href="#" data-action="open-site" data-target="${tl}"><span>${t('terms_title')}</span><i>↗</i></a>
-    <a class="list-row" href="#" data-action="open-site" data-target="${pl}"><span>${t('privacy_title')}</span><i>↗</i></a>
-    ${u ? `<button class="list-row danger" data-action="sign-out"><span>${t('sign_out')}</span></button>` : ''}
+    ${u ? `<a class="list-row" href="#" data-action="open-site" data-target="account"><span class="icon-badge muted sm">${ICON.user}</span><span><b>${t('me_account')}</b><small>${t('me_account_sub')}</small></span><i>↗</i></a>` : ''}
+    <a class="list-row" href="#/settings"><span class="icon-badge muted sm">${ICON.settings}</span><span><b>${t('nav_settings')}</b><small>${t('me_settings_sub')}</small></span><i>›</i></a>
+    <button class="list-row" data-action="check-app-update"><span class="icon-badge ${up && up.available ? 'red' : 'green'} sm">${ICON.update}</span><span><b>${t('app_update_check')}</b></span>${upRight}<i>›</i></button>
+    <a class="list-row" href="#" data-action="open-site" data-target="${tl}"><span class="icon-badge muted sm">${ICON.doc}</span><span><b>${t('terms_title')}</b></span><i>↗</i></a>
+    <a class="list-row" href="#" data-action="open-site" data-target="${pl}"><span class="icon-badge muted sm">${ICON.doc}</span><span><b>${t('privacy_title')}</b></span><i>↗</i></a>
+    ${u ? `<button class="list-row danger" data-action="sign-out"><span class="icon-badge red sm">${ICON.logout}</span><span><b>${t('sign_out')}</b></span></button>` : ''}
   </section>`;
-  return `<div class="settings me"><h1>${t('me_title')}</h1>${appUpdateBanner()}${account}${lists}${settings}</div>`;
+  return `<div class="settings me"><h1>${t('me_title')}</h1>${appUpdateBanner()}${account}${grid}${messagesCard}${settings}</div>`;
 }
 
 async function loadUnread() {

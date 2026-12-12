@@ -10,8 +10,8 @@ Object.assign(I18N.zh, {
   dev_go_plays: '去玩法社区安装', dev_backup: '备份设备', dev_restore: '恢复出厂', dev_local: '安装本地固件',
   my_devices: '我的设备', my_devices_empty: '在这台电脑上安装、备份或恢复过的设备会显示在这里。', dev_last_play: p => `上次安装：${p}`, dev_seen: d => `上次连接：${d}`, dev_remove: '移除',
   help_title: '搜不到设备？',
-  help_items: ['换一根能传数据的 USB 线（有些线只能充电），直接插在电脑上，不要经过扩展坞。', '设备开着机时一般能直接认出；认不出时，按住 BOOT 键再插上数据线，进入下载模式。', 'Windows 第一次连接时会自动安装驱动，等一会儿再试。Windows 7 需要先安装串口驱动。', 'Linux 用 .deb 安装包时会自动设置串口权限；提示没有权限时重新插拔一次。', '刷机失败、设备无法启动时，可以在「工具」里恢复出厂。'],
-  tools_title: '工具', tools_lead: '用数据线安装、备份和恢复；用蓝牙编辑通行证、给设备配网。',
+  help_items: ['换一根能传数据的 USB 线（有些线只能充电），直接插在电脑上，不要经过扩展坞。', '设备开着机时一般能直接认出；认不出时，按住 BOOT 键再插上数据线，进入下载模式。', 'Windows 第一次连接时会自动安装驱动，等一会儿再试。Windows 7 需要先安装串口驱动。', 'Linux 用 .deb 安装包时会自动设置串口权限；提示没有权限时重新插拔一次。', '刷机失败、设备无法启动时，可以在上方「设备工具」里恢复出厂。'],
+  tools_title: '设备工具', tools_lead: '数据线与蓝牙常用工具',
   sec_default: 'AI Passport 默认玩法', pill_default: '默认玩法', sec_default_info: '通行证是 AI Passport 的默认玩法：显示名字、职业、头像和图片。',
   t_edit_passport: '编辑通行证', t_edit_passport_sub: '在「设备」页用蓝牙连接通行证，换头像、图片和开机音乐。',
   t_passport_back: '用回通行证', t_passport_back_sub: '用数据线恢复出厂，装回通行证。',
@@ -51,8 +51,8 @@ Object.assign(I18N.en, {
   dev_go_plays: 'Browse Apps', dev_backup: 'Back up device', dev_restore: 'Restore Default', dev_local: 'Install local firmware',
   my_devices: 'My devices', my_devices_empty: 'Devices you install, back up or restore appear here.', dev_last_play: p => `Last installed: ${p}`, dev_seen: d => `Last seen: ${d}`, dev_remove: 'Remove',
   help_title: "Can't find your device?",
-  help_items: ['Use a USB cable that carries data (some only charge), plugged straight into the computer rather than a hub.', "A running device is usually found right away. If it isn't, hold BOOT while you plug in the cable to enter download mode.", 'Windows installs a driver the first time; wait a moment and try again. Windows 7 needs the USB serial driver first.', 'The Linux .deb sets up port access. If the app says it has no permission, unplug the device and plug it back in.', "If installing fails or the device won't start, restore the default play from Tools."],
-  tools_title: 'Tools', tools_lead: 'Install, back up and restore with a USB cable. Edit the Passport and set up Wi-Fi over Bluetooth.',
+  help_items: ['Use a USB cable that carries data (some only charge), plugged straight into the computer rather than a hub.', "A running device is usually found right away. If it isn't, hold BOOT while you plug in the cable to enter download mode.", 'Windows installs a driver the first time; wait a moment and try again. Windows 7 needs the USB serial driver first.', 'The Linux .deb sets up port access. If the app says it has no permission, unplug the device and plug it back in.', "If installing fails or the device won't start, restore the default play from Device Tools above."],
+  tools_title: 'Device Tools', tools_lead: 'USB-C & Bluetooth tools',
   sec_default: 'AI Passport default play', pill_default: 'Default play', sec_default_info: "Passport is AI Passport's default play: it shows a name, job title, avatar and picture.",
   t_edit_passport: 'Edit Passport', t_edit_passport_sub: 'Connect to your Passport over Bluetooth on the Device tab to change the avatar, picture and boot music.',
   t_passport_back: 'Get Passport back', t_passport_back_sub: 'Restore the default play with a USB cable to get Passport back.',
@@ -132,58 +132,53 @@ function rememberDevice(f) {
 }
 
 /* ---------------- 设备 ---------------- */
+function toolTile(icon, tone, title, sub, attrs, disabled = false) {
+  const tag = !disabled && attrs.startsWith('href') ? 'a' : 'button';
+  return `<${tag} class="tool-tile${disabled ? ' off' : ''}" ${disabled ? 'type="button" disabled' : attrs}>`
+    + `<span class="icon-badge ${tone}">${icon}</span>`
+    + `<span class="tool-tile-text"><b>${title}</b><small>${sub}</small></span>`
+    + `${disabled ? `<span class="pill-s grey">${t('needs_ble')}</span>` : ''}</${tag}>`;
+}
+
 function renderDevice() {
+  const ble = S.server.ble;
   const devices = knownDevices();
   const usbRows = devices.map(d => `<div class="list-row static"><span class="dev-row-icon">${deviceIconSvg(20, false)}</span><span><b>AI Passport · ${esc(d.mac)}</b><small>${[d.flash, d.last ? t('dev_last_play', pick(d.last)) : '', t('dev_seen', new Date(d.at).toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en-US'))].filter(Boolean).map(esc).join(' · ')}</small></span><button class="btn ghost small" data-action="forget-device" data-mac="${esc(d.mac)}">${t('dev_remove')}</button></div>`).join('');
-  const bleRows = S.server.ble ? bleSavedRows() : '';
+  const bleRows = ble ? bleSavedRows() : '';
   const rows = usbRows || bleRows ? bleRows + usbRows : `<p class="hint">${t('my_devices_empty')}</p>`;
-  return `<div class="settings tools">
+  const toolTiles = [
+    toolTile(ICON.restore, 'green', t('t_restore'), t('t_restore_sub'), 'href="#/tools/restore"'),
+    toolTile(ICON.wifi, 'cyan', t('t_installer'), t('t_installer_sub'), 'data-action="tool-installer"'),
+    toolTile(ICON.shield, 'purple', t('t_backup'), t('t_backup_sub'), 'href="#/tools/backup"'),
+    toolTile(ICON.archive, 'purple', t('t_backups'), t('t_backups_sub'), 'href="#/tools/backups"'),
+    toolTile(ICON.bluetooth, 'cyan', t('t_blufi'), t('t_blufi_sub'), 'href="#/tools/blufi"', !ble),
+    toolTile(ICON.file, 'amber', t('t_local'), t('t_local_sub'), 'data-action="tool-local"'),
+  ].join('');
+  return `<div class="settings device-page">
     <div class="device-hero"><span class="device-hero-icon">${deviceIconSvg(28, true)}</span><div><h1>${t('dev_title')}</h1><p class="lead">${t('dev_lead')}</p></div></div>
-    <section class="panel">${usbCard()}
-      <div class="buttons"><a class="btn primary" href="${libraryHash()}">${t('dev_go_plays')}</a><a class="btn" href="#/tools/backup">${t('dev_backup')}</a><a class="btn" href="#/tools/restore">${t('dev_restore')}</a><button class="btn ghost" data-action="tool-local">${t('dev_local')}</button></div>
-    </section>
-    <section class="panel" id="ble-panel">${blePanel()}</section>
+    <div class="device-conn-grid">
+      <section class="panel">${usbCard()}
+        <div class="buttons"><a class="btn primary" href="${libraryHash()}">${t('dev_go_plays')}</a><a class="btn" href="#/tools/restore">${t('dev_restore')}</a></div>
+      </section>
+      <section class="panel" id="ble-panel">${blePanel()}</section>
+    </div>
+    <div class="section-head"><h2>${t('tools_title')}</h2><span>${t('tools_lead')}</span></div>
+    <div class="tool-grid">${toolTiles}</div>
     <section class="panel"><h2>${t('my_devices')}</h2>${rows}</section>
-    <details class="panel help"><summary>${t('help_title')}</summary><ul>${I18N[lang].help_items.concat(S.server.ble ? I18N[lang].ble_help : []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>
+    <details class="panel help"><summary>${t('help_title')}</summary><ul>${I18N[lang].help_items.concat(ble ? I18N[lang].ble_help : []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>
   </div>`;
 }
 
-/* ---------------- 工具 ---------------- */
-function toolRow(title, sub, attrs, disabled) {
-  const tag = attrs.startsWith('href') ? 'a' : 'button';
-  return `<${tag} class="list-row ${disabled ? 'off' : ''}" ${disabled ? '' : attrs}><span><b>${title}</b><small>${sub}</small></span>${disabled ? `<span class="pill-s grey">${t('needs_ble')}</span>` : '<i>›</i>'}</${tag}>`;
-}
-
+/* ---------------- 工具子页面 ---------------- */
 function renderTools() {
   const sub = parseRoute().tool;
   if (sub === 'backups') return renderBackups();
   if (sub === 'blufi') return renderBlufi();
   if (sub === 'backup' || sub === 'restore') return renderToolJob(sub);
-  const ble = S.server.ble;
-  return `<div class="settings tools">
-    <h1>${t('tools_title')}</h1><p class="lead">${t('tools_lead')}</p>
-    <section class="panel">${usbCard()}</section>
-    <section class="panel list-card"><h2>${t('sec_default')} <span class="pill-s purple">${t('pill_default')}</span></h2><p>${t('sec_default_info')}</p>
-      ${toolRow(t('t_edit_passport'), t('t_edit_passport_sub'), 'href="#/device"', !ble)}
-      ${toolRow(t('t_passport_back'), t('t_passport_back_sub'), 'href="#/tools/restore"')}
-    </section>
-    <section class="panel list-card"><h2>${t('sec_usb')}</h2>
-      ${toolRow(t('t_local'), t('t_local_sub'), 'data-action="tool-local"')}
-      ${toolRow(t('t_backup'), t('t_backup_sub'), 'href="#/tools/backup"')}
-      ${toolRow(t('t_backups'), t('t_backups_sub'), 'href="#/tools/backups"')}
-      ${toolRow(t('t_restore'), t('t_restore_sub'), 'href="#/tools/restore"')}
-    </section>
-    <section class="panel list-card"><h2>${t('sec_installer')}</h2>
-      ${toolRow(t('t_installer'), t('t_installer_sub'), 'data-action="tool-installer"')}
-      ${toolRow(t('t_installer_wifi'), t('t_installer_wifi_sub'), 'href="#/device"', !ble)}
-    </section>
-    <section class="panel list-card"><h2>${t('sec_blufi')}</h2>
-      ${toolRow(t('t_blufi'), t('t_blufi_sub'), 'href="#/tools/blufi"', !ble)}
-    </section>
-  </div>`;
+  return renderDevice();
 }
 
-/** The backup and factory restore pages (the panels from the old "Device tools" page). */
+/** The backup and factory restore pages (sub-pages of Device). */
 function renderToolJob(which) {
   const st = S.server;
   const r = st.restore || {};
@@ -192,7 +187,7 @@ function renderToolJob(which) {
     ? `<section class="panel"><h2>${t('backup_title')}</h2><p>${t('backup_lead')}</p><div id="backup-main">${backupMain()}</div></section>`
     : `<section class="panel"><h2>${t('restore_title')}</h2><p>${t('restore_lead')}</p><div id="restore-main">${restoreMain()}</div></section>`;
   return `<div class="settings restore">
-    <a class="btn ghost small" href="#/tools">‹ ${t('tools_title')}</a>
+    <a class="btn ghost small" href="#/device">‹ ${t('nav_device')}</a>
     <h1>${which === 'backup' ? t('t_backup') : t('t_restore')}</h1>
     ${usbCard()}<div class="sp12"></div>
     ${main}
@@ -245,7 +240,7 @@ function renderBackups() {
     </div>`).join('');
   }
   return `<div class="settings tools">
-    <a class="btn ghost small" href="#/tools">‹ ${t('tools_title')}</a>
+    <a class="btn ghost small" href="#/device">‹ ${t('nav_device')}</a>
     <div class="me-list-head"><h1>${t('backups_title')}</h1><a class="btn primary small" href="#/tools/backup">${t('backups_new')}</a></div>
     <p class="lead">${t('backups_lead')}</p>
     <section class="panel">${list}</section>
