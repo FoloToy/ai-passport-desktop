@@ -889,8 +889,9 @@ function fetchBody(p) {
   } else {
     inner = `<div class="searching"><span class="spinner"></span>${S.server.sync.running ? t('fetch_queue') : t('fetch_title')}</div>`;
   }
+  const title = p && S.server && p.slug === S.server.installer ? t('sec_installer') : pick(p.title);
   return `<div class="steps"><span class="on"></span><span></span><span></span></div>
-    <p class="m-title"><b>${esc(pick(p.title))}</b></p>
+    <p class="m-title"><b>${esc(title)}</b></p>
     <p class="m-sub">${t('firmware')} · ${fmtBytes(p.firmware.size)}</p>
     <div class="ports">${inner}</div>
     <div class="modal-foot inline">${foot}</div>`;
@@ -905,7 +906,7 @@ function flashBody() {
   const f = S.server.flash;
   const mode = S.flash.mode || 'play';
   const p = mode === 'play' ? S.bySlug.get(S.flash.slug) : null;
-  const title = p ? esc(pick(p.title)) : esc(S.flash.label || '');
+  const title = p ? esc(S.server && p.slug === S.server.installer ? t('sec_installer') : pick(p.title)) : esc(S.flash.label || '');
   if (p && !p.ready && (f.stage === 'idle' || f.slug !== S.flash.slug)) return fetchBody(p);
   if (f.stage === 'idle' || f.slug !== S.flash.slug) {
     const ports = S.flash.ports;
