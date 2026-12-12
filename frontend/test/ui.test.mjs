@@ -98,3 +98,19 @@ test('Top navigation has strictly 3 Android-style tabs with icons (Device, Plays
   assert.match(toolLinks[0], /class="active"/);
   assert.doesNotMatch(toolLinks[1], /class="active"/);
 });
+
+test('Top-right bar omits login and language buttons (keeps only sync/update pill)', () => {
+  let rightHtml = 'x';
+  const ctx = vm.createContext({
+    $: sel => (sel === '#topright' ? { set innerHTML(v) { rightHtml = v; } } : {}),
+    applyWidths: () => {},
+    countdown: () => '',
+    t: k => k,
+    S: { server: { sync: { running: false }, update: { available: false }, library: { hasIndex: false } } },
+  });
+  vm.runInContext(extract('renderTopRight'), ctx);
+
+  ctx.renderTopRight();
+  assert.equal(rightHtml, '');
+  assert.doesNotMatch(rightHtml, /lang-toggle|account-chip|data-action="login"/);
+});
