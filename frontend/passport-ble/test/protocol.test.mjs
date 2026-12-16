@@ -101,3 +101,30 @@ test('recovery v4.1 capability flags and arbitrary 64 KiB appOffset', () => {
   assert.doesNotThrow(() => rec.installPayload(0x390000, 1024, 'ab'.repeat(32), 'https://example.com/b.bin'));
   assert.throws(() => rec.installPayload(0x18000, 1024, 'ab'.repeat(32), 'https://example.com/c.bin'));
 });
+
+test('recovery v4.2 single-pass capability flag and Plan B type=3 payload', () => {
+  const raw = new Uint8Array(40);
+  raw.set([0x41, 0x49, 0x50, 0x52]);
+  raw[4] = 4;
+  raw[5] = rec.FLAG_LAYOUT_OK | rec.FLAG_VERIFIED | rec.FLAG_ID_VAULT | rec.FLAG_RELOCATOR_V2 | rec.FLAG_SINGLE_PASS;
+  raw[6] = 2; raw[7] = 4; // v4.2
+  const dv = new DataView(raw.buffer);
+  dv.setUint32(8, 0x800000, true);
+  dv.setUint32(12, 0x6bc000, true);
+  dv.setUint32(16, 0x6c0000, true);
+  raw.set(utf8('a1b2c3d4e5f6'), 24);
+  const info = rec.parseInfo(raw);
+  assert.equal(info.supportsSinglePass, true);
+  assert.equal(info.versionLabel, '4.2');
+
+  const flags = rec.HINT_APP_BYTES | rec.HINT_NON_FF_MASK;
+  const p2 = rec.installPayloadV2(0x10000, 0x800000, 'cd'.repeat(32), 'https://example.com/fw.bin', 0x1e8400, 0x05, flags);
+  assert.equal(p2.length, 52 + 'https://example.com/fw.bin'.length);
+  const view = new DataView(p2.buffer, p2.byteOffset, p2.byteLength);
+  assert.equal(view.getUint32(40, true), 0x1e8400);
+  assert.equal(view.getUint32(44, true), 0x05);
+  assert.equal(view.getUint32(48, true), flags);
+  const writes = rec.transferWrites(rec.TRANSFER_INSTALL_V2, p2);
+  assert.deepEqual([...writes[0]], [0x0a, 3, p2.length & 0xff, p2.length >> 8]);
+  assert.ok(writes.every(w => w.length <= 48));
+});
