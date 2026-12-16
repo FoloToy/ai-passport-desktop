@@ -612,6 +612,10 @@ async function wirelessStart() {
     await inst.client.install(plan.url, plan.size, plan.sha256, plan.appOffset, pct => {
       wi.phase = 'installing'; wi.percent = pct;
       bleChanged();
+    }, {
+      appBytes: plan.appSize || 0,
+      nonFfMask: plan.nonFfMask || 0,
+      hasNonFfMask: !!plan.hasNonFfMask,
     });
     wi.phase = 'done'; wi.percent = 100;
     if (p) { bleRecordPlay(inst.id, p.title); recordInstall(p.slug); }

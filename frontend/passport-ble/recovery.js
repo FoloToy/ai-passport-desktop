@@ -13,12 +13,13 @@ export const COMMAND = uuid16(0xfff6);
 
 export const CMD_ABORT = 0x03, CMD_REBOOT = 0x04, CMD_STATUS = 0x05, CMD_SCAN_WIFI = 0x09;
 export const CMD_TRANSFER_BEGIN = 0x0a, CMD_TRANSFER_CHUNK = 0x0b, CMD_TRANSFER_COMMIT = 0x0c;
-export const TRANSFER_WIFI = 1, TRANSFER_INSTALL = 2;
+export const TRANSFER_WIFI = 1, TRANSFER_INSTALL = 2, TRANSFER_INSTALL_V2 = 3;
+export const HINT_APP_BYTES = 0x01, HINT_NON_FF_MASK = 0x02;
 
 /** Every write is at most 48 bytes, so a chunk carries at most 45 data bytes. */
-export const MAX_WRITE = 48, MAX_CHUNK = MAX_WRITE - 3, MAX_TRANSFER = 552, MAX_URL = 512;
+export const MAX_WRITE = 48, MAX_CHUNK = MAX_WRITE - 3, MAX_TRANSFER = 564, MAX_URL = 512;
 export const FLAG_IDENTITY = 0x01, FLAG_LAYOUT_OK = 0x02, FLAG_PROTECTED = 0x04, FLAG_VERIFIED = 0x08;
-export const FLAG_ID_VAULT = 0x10, FLAG_RELOCATOR_V2 = 0x20;
+export const FLAG_ID_VAULT = 0x10, FLAG_RELOCATOR_V2 = 0x20, FLAG_SINGLE_PASS = 0x40;
 
 export const State = { IDLE: 0, RECEIVING: 1, VERIFYING: 2, READY: 3, ERROR: 4, WIFI_CONNECTING: 5, WIFI_READY: 6, DOWNLOADING: 7 };
 
@@ -55,6 +56,7 @@ export function parseInfo(b) {
     layoutOk: (flags & FLAG_LAYOUT_OK) !== 0, verified: (flags & FLAG_VERIFIED) !== 0,
     supportsIdVault: (flags & FLAG_ID_VAULT) !== 0,
     supportsRelocatorV2: (flags & FLAG_RELOCATOR_V2) !== 0,
+    supportsSinglePass: (flags & FLAG_SINGLE_PASS) !== 0,
     versionLabel: `${version >> 8}.${version & 0xff}`,
   };
 }
@@ -96,6 +98,18 @@ export function installPayload(appOffset, size, sha256Hex, url) {
   const sha = fromHex(sha256Hex);
   if (sha.length !== 32) throw new BleError(tr('缺少 SHA-256', 'Missing SHA-256'));
   return concat(le32(appOffset), le32(size), sha, u);
+}
+
+/** Plan B (Recovery v4.2+): carries precomputed appSize + nonFfMask so the device downloads once. */
+export function installPayloadV2(appOffset, size, sha256Hex, url, appBytes, nonFfMask, hintFlags) {
+  if (appOffset !== 0 && !(appOffset >= 0x10000 && appOffset % 0x10000 === 0)) throw new BleError(tr('安装偏移无效', 'Invalid install offset'));
+  if (!url.startsWith('https://')) throw new BleError(tr('安装地址必须是 HTTPS', 'Install address must be HTTPS'));
+  const u = utf8(url);
+  if (u.length > MAX_URL) throw new BleError(tr('安装地址过长', 'Install address is too long'));
+  const sha = fromHex(sha256Hex);
+  if (sha.length !== 32) throw new BleError(tr('缺少 SHA-256', 'Missing SHA-256'));
+  if ((hintFlags & ~(HINT_APP_BYTES | HINT_NON_FF_MASK)) !== 0) throw new BleError(tr('安装提示参数无效', 'Invalid install hint flags'));
+  return concat(le32(appOffset), le32(size), sha, le32(appBytes >>> 0), le32(nonFfMask >>> 0), le32(hintFlags >>> 0), u);
 }
 
 /** Splits a transfer into the FFF6 writes: begin, chunks of ≤45 bytes, commit. */
@@ -200,7 +214,7 @@ export class RecoveryClient {
    * Asks the device to download and install `url` (HTTPS, exact Content-Length, no redirects).
    * Calls onProgress(0–100); resolves when the device reports READY or reboots after starting.
    */
-  async install(url, size, sha256, appOffset, onProgress = () => {}) {
+  async install(url, size, sha256, appOffset, onProgress = () => {}, hints = null) {
     const current = await this.refreshStatus();
     if (![State.WIFI_READY, State.READY, State.ERROR].includes(current.state)) throw new BleError(tr('设备还没有连上 Wi-Fi', "The device isn't connected to Wi-Fi yet"));
     let started = false, outcome = null;
@@ -209,8 +223,17 @@ export class RecoveryClient {
       else if (s.state === State.READY) outcome = outcome || 'ok';
       else if (s.state === State.ERROR && (started || s.error !== 0)) outcome = outcome || `error:${s.error}`;
     });
+    const appBytes = hints && Number(hints.appBytes) > 0 ? Number(hints.appBytes) >>> 0 : 0;
+    const hasNonFfMask = Boolean(hints && hints.hasNonFfMask);
+    const nonFfMask = hasNonFfMask ? (Number(hints.nonFfMask) >>> 0) : 0;
+    const hintFlags = (appBytes > 0 ? HINT_APP_BYTES : 0) | (hasNonFfMask ? HINT_NON_FF_MASK : 0);
+    const useV2 = Boolean(this.info && this.info.supportsSinglePass && hintFlags !== 0);
     try {
-      await this.transfer(TRANSFER_INSTALL, installPayload(appOffset, size, sha256, url));
+      if (useV2) {
+        await this.transfer(TRANSFER_INSTALL_V2, installPayloadV2(appOffset, size, sha256, url, appBytes, nonFfMask, hintFlags));
+      } else {
+        await this.transfer(TRANSFER_INSTALL, installPayload(appOffset, size, sha256, url));
+      }
       const deadline = Date.now() + 10 * 60000;
       while (!outcome) {
         if (!this.conn.connected) { outcome = started ? 'ok' : 'disconnected'; break; }

@@ -80,6 +80,8 @@ type Inspection struct {
 	Merged        bool   `json:"merged"`
 	SHA256        string `json:"sha256"`
 	VaultIdentity bool   `json:"vaultIdentity,omitempty"`
+	NonFfMask     uint32 `json:"nonFfMask,omitempty"`
+	HasNonFfMask  bool   `json:"hasNonFfMask,omitempty"`
 }
 
 // USBSegment is one flash write segment in an installer-preserving USB flash plan.
@@ -174,6 +176,7 @@ func InspectRecoveryWithCaps(b []byte, expectSHA256 string, allowIDVault, allowR
 		return Inspection{}, fit(FitNoSpace, "the firmware file is larger than the device's storage")
 	}
 	vaultIdentity := !merged && appSize > DirectAppLimit
+	var nonFfMask uint32
 	if merged {
 		planned, err := planLayoutResult(b, table, appOffset, appSize, len(b), allowIDVault, allowRelocatorV2)
 		if err != nil {
@@ -183,6 +186,7 @@ func InspectRecoveryWithCaps(b []byte, expectSHA256 string, allowIDVault, allowR
 			return Inspection{}, fit(FitNoSpace, "the firmware app is larger than the partition it installs to")
 		}
 		vaultIdentity = planned.vaultIdentity
+		nonFfMask = computeNonFfMask(b, table)
 	} else {
 		for _, c := range b[appSize:] {
 			if c != 0xFF && c != 0 {
@@ -201,7 +205,33 @@ func InspectRecoveryWithCaps(b []byte, expectSHA256 string, allowIDVault, allowR
 		Merged:        merged,
 		SHA256:        sha,
 		VaultIdentity: vaultIdentity,
+		NonFfMask:     nonFfMask,
+		HasNonFfMask:  merged,
 	}, nil
+}
+
+// computeNonFfMask returns a bitmask of partition indices 0..29 whose slice in b has any non-0xFF byte.
+func computeNonFfMask(b []byte, table []partition) uint32 {
+	var mask uint32
+	for _, p := range table {
+		if p.index < 0 || p.index >= 30 {
+			continue
+		}
+		if p.size <= 0 || p.offset < 0 || p.offset >= len(b) {
+			continue
+		}
+		end := p.offset + p.size
+		if end > len(b) {
+			end = len(b)
+		}
+		for i := p.offset; i < end; i++ {
+			if b[i] != 0xFF {
+				mask |= 1 << uint(p.index)
+				break
+			}
+		}
+	}
+	return mask
 }
 
 // BuildUSBPlan builds an installer-preserving USB flash plan for a community merged image

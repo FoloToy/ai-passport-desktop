@@ -218,13 +218,15 @@ func flashImage(ctx context.Context, connect Connector, req Request, on func(Eve
 	return nil
 }
 
-// hasResidentInstaller reports whether Passport-Play-Installer is already resident at 0x6C0000.
+// hasResidentInstaller reports whether the Wireless Installer is already resident at 0x6C0000.
 func hasResidentInstaller(d Device) bool {
 	head, err := d.Read(firmware.RecoveryOffset, 512, nil)
 	if err != nil || len(head) < 128 || head[0] != 0xE9 {
 		return false
 	}
-	return bytes.Contains(head, []byte("Passport-Play-Installer"))
+	return bytes.Contains(head, []byte("Passport-Wireless-Installer")) ||
+		bytes.Contains(head, []byte("Passport-Play-Installer")) ||
+		bytes.Contains(head, []byte("AI-Passport-Recovery"))
 }
 
 // verify compares each segment with an MD5 the chip computes.

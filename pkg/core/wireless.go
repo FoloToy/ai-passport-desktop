@@ -16,6 +16,9 @@ type WirelessPlan struct {
 	Size          int64  `json:"size"`
 	SHA256        string `json:"sha256"`
 	AppOffset     int    `json:"appOffset"`
+	AppSize       int    `json:"appSize,omitempty"`
+	NonFfMask     uint32 `json:"nonFfMask,omitempty"`
+	HasNonFfMask  bool   `json:"hasNonFfMask,omitempty"`
 	VaultIdentity bool   `json:"vaultIdentity,omitempty"`
 }
 
@@ -71,6 +74,9 @@ func (c *Core) PlanWirelessWithCaps(slug string, allowIDVault, allowRelocatorV2 
 		Size:          size,
 		SHA256:        ins.SHA256,
 		AppOffset:     ins.AppOffset,
+		AppSize:       ins.AppSize,
+		NonFfMask:     ins.NonFfMask,
+		HasNonFfMask:  ins.HasNonFfMask,
 		VaultIdentity: ins.VaultIdentity,
 	}, nil
 }
