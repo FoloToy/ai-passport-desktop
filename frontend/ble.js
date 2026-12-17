@@ -855,16 +855,18 @@ async function passSync() {
 async function passScore(clear) {
   const pass = BL.pass;
   if (!pass || !pass.client || pass.transfer) return;
+  pass.scoreErr = '';
   const text = clear ? 'a:' : pass.score.trim();
-  if (!clear && (!text || utf8len(text) > PP.SCORE)) { toast(t('pp_score_bad'), true); return; }
+  if (!clear && (!text || utf8len(text) > PP.SCORE)) { pass.scoreErr = t('pp_score_bad'); toast(pass.scoreErr, true); bleChanged(); return; }
   pass.transfer = clear ? 'clear' : 'score'; pass.progress = 0;
   bleChanged();
   try {
     await pass.client.sendScore(text, f => { pass.progress = Math.min(99, Math.floor(f * 100)); bleChanged(); });
     if (clear) pass.score = '';
+    pass.scoreErr = '';
     api('passport/save', { sn: pass.sn, score: clear ? '' : text }).catch(() => {});
     toast(clear ? t('pp_music_cleared') : t('pp_music_sent'));
-  } catch (e) { toast(bleMsg(e), true); }
+  } catch (e) { pass.scoreErr = bleMsg(e); toast(pass.scoreErr, true); }
   pass.transfer = null; pass.progress = 0;
   bleChanged();
 }
@@ -872,16 +874,18 @@ async function passScore(clear) {
 async function passSettings() {
   const pass = BL.pass;
   if (!pass || !pass.client || pass.transfer) return;
+  pass.settingsErr = '';
   const s = String(pass.sleep).trim(), v = String(pass.volume).trim();
   const sn = /^\d+$/.test(s) ? Number(s) : -1, vn = /^\d+$/.test(v) ? Number(v) : -1;
-  if (sn < 0 || vn < 0 || vn > 100) { toast(t('pp_settings_bad'), true); return; }
+  if (sn < 0 || vn < 0 || vn > 100) { pass.settingsErr = t('pp_settings_bad'); toast(pass.settingsErr, true); bleChanged(); return; }
   pass.transfer = 'settings';
   bleChanged();
   try {
     await pass.client.sendConfig({ sleep_min: sn, volume: vn });
+    pass.settingsErr = '';
     api('passport/save', { sn: pass.sn, sleepMin: s, volume: v }).catch(() => {});
     toast(t('pp_settings_saved'));
-  } catch (e) { toast(bleMsg(e), true); }
+  } catch (e) { pass.settingsErr = bleMsg(e); toast(pass.settingsErr, true); }
   pass.transfer = null;
   bleChanged();
 }
@@ -941,11 +945,13 @@ function passportPage() {
   const music = `<section class="panel"><h2>${t('pp_music')}</h2><p>${t('pp_music_sub')}</p>
     <textarea class="field mono" id="pp-score" data-bind="score" rows="3" spellcheck="false">${esc(pass.score)}</textarea>
     <small class="pp-count ${scoreBytes > PP.SCORE ? 'over' : ''}">${t('pp_bytes', scoreBytes, PP.SCORE)}</small><p class="m-note">${t('pp_score_fmt')}</p>
+    ${pass.scoreErr ? `<div class="notice red mt10">${esc(pass.scoreErr)}</div>` : ''}
     <div class="buttons"><button class="btn" data-action="pp-score" ${busy ? 'disabled' : ''}>${pass.transfer === 'score' ? t('pp_sending_p', pass.progress) : t('pp_send')}</button>
     <button class="btn ghost" data-action="pp-score-clear" ${busy ? 'disabled' : ''}>${pass.transfer === 'clear' ? t('pp_clearing') : t('pp_clear')}</button></div></section>`;
   const settings = `<section class="panel"><h2>${t('pp_settings')}</h2><p>${t('pp_settings_sub')}</p>
     <div class="pp-grid"><label class="pp-field"><span>${t('pp_sleep')}</span><input class="field" id="pp-sleep" data-bind="sleep" inputmode="numeric" value="${esc(pass.sleep)}"><small class="muted">${t('pp_sleep_hint')}</small></label>
     <label class="pp-field"><span>${t('pp_volume')}</span><input class="field" id="pp-volume" data-bind="volume" inputmode="numeric" value="${esc(pass.volume)}"><small class="muted">${t('pp_volume_hint')}</small></label></div>
+    ${pass.settingsErr ? `<div class="notice red mt10">${esc(pass.settingsErr)}</div>` : ''}
     <div class="buttons"><button class="btn" data-action="pp-settings" ${busy ? 'disabled' : ''}>${pass.transfer === 'settings' ? t('pp_saving') : t('pp_save')}</button>
     <button class="btn ghost" data-action="pp-enter-installer" ${busy ? 'disabled' : ''}>${t('pp_enter_installer')}</button></div></section>`;
   return `${top}<div class="pp-layout">
@@ -1291,10 +1297,14 @@ document.addEventListener('input', ev => {
     if (e && label) label.insertAdjacentHTML('beforeend', `<small class="pp-err">${esc(e)}</small>`);
   } else if (key === 'score') {
     pass.score = el.value;
+    if (pass.scoreErr) { pass.scoreErr = ''; const n = el.parentElement.querySelector('.notice.red'); if (n) n.remove(); }
     const c = el.parentElement.querySelector('.pp-count');
     const n = utf8len(el.value.trim());
     if (c) { c.textContent = t('pp_bytes', n, PP.SCORE); c.classList.toggle('over', n > PP.SCORE); }
-  } else if (key === 'sleep' || key === 'volume') pass[key] = el.value;
+  } else if (key === 'sleep' || key === 'volume') {
+    pass[key] = el.value;
+    if (pass.settingsErr) { pass.settingsErr = ''; const p = el.closest('.panel'); const n = p && p.querySelector('.notice.red'); if (n) n.remove(); }
+  }
 });
 
 // Dragging the picture in the crop dialog.
