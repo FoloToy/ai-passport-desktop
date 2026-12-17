@@ -258,6 +258,19 @@ func Addresses(variant Variant) map[string]int {
 	return m
 }
 
+// acceptedAddresses returns the accepted filename -> flash offset map for variant,
+// supporting both legacy and PR #19 renamed default/wireless-installer artifacts.
+func acceptedAddresses(variant Variant) map[string]int {
+	m := Addresses(variant)
+	if variant.IsMotion() {
+		m["AI-Passport-Default.bin"] = factoryAppOffset
+		m["Passport-Wireless-Installer.bin"] = installerOffset
+	} else if variant == VariantStandardIntl {
+		m["Passport-Wireless-Installer.bin"] = installerOffset
+	}
+	return m
+}
+
 // OnlineImage is a verified default firmware downloaded from manifest.json.
 type OnlineImage struct {
 	Variant         Variant
@@ -333,18 +346,23 @@ func Download(
 		return nil, fmt.Errorf("%w: manifest missing required fields", ErrCorrupt)
 	}
 	want := Addresses(variant)
-	if len(m.Files) != len(want) {
-		return nil, fmt.Errorf("%w: manifest has %d files, want %d", ErrCorrupt, len(m.Files), len(want))
+	expectedOffsets := make(map[int]bool, len(want))
+	for _, off := range want {
+		expectedOffsets[off] = true
 	}
-	seen := map[string]bool{}
+	accepted := acceptedAddresses(variant)
+	if len(m.Files) != len(expectedOffsets) {
+		return nil, fmt.Errorf("%w: manifest has %d files, want %d", ErrCorrupt, len(m.Files), len(expectedOffsets))
+	}
+	seenAddr := map[int]bool{}
 	var total int64
 	for _, f := range m.Files {
-		addr, ok := want[f.Name]
+		addr, ok := accepted[f.Name]
 		sha := strings.ToLower(strings.TrimSpace(f.SHA256))
-		if !ok || seen[f.Name] || f.Address != addr || f.Size <= 0 || !sha256Pattern.MatchString(sha) {
+		if !ok || !expectedOffsets[f.Address] || seenAddr[f.Address] || f.Address != addr || f.Size <= 0 || !sha256Pattern.MatchString(sha) {
 			return nil, fmt.Errorf("%w: unexpected manifest entry %q", ErrCorrupt, f.Name)
 		}
-		seen[f.Name] = true
+		seenAddr[f.Address] = true
 		total += int64(f.Size)
 	}
 
@@ -460,7 +478,9 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 
 	if variant.IsMotion() {
 		if err := need("legacy_cardid", CardIDOffset, CardIDSize); err != nil {
-			return err
+			if err2 := need("cardid", CardIDOffset, CardIDSize); err2 != nil {
+				return err
+			}
 		}
 		if err := need("netcfg", netcfgOffset, netcfgSize); err != nil {
 			return err
