@@ -611,7 +611,7 @@ func pack(
 				parts = append(parts, planEntry{p: p, source: e.offset, target: e.offset, size: e.size, copy: false, preserve: true})
 				continue
 			}
-			if p.label == "legacy_cardid" {
+			if p.label == "legacy_cardid" || p.label == "cardid" {
 				continue
 			}
 			fixedReloc = append(fixedReloc, planEntry{p: p, source: e.offset, target: 0, size: e.size, copy: false})
