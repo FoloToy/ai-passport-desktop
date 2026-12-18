@@ -179,7 +179,13 @@ func (m *Manager) Cancel() bool {
 
 func (m *Manager) run(ctx context.Context, job Job) {
 	defer m.cancel()
-	if err := firmware.Verify(job.Image, firmware.Expect{Size: job.Size, SHA256: job.SHA256}); err != nil {
+	var err error
+	if job.ExpectMAC == "" && firmware.IsZipPathOrMagic(job.Image) {
+		err = firmware.VerifyZip(job.Image, firmware.Expect{Size: job.Size, SHA256: job.SHA256})
+	} else {
+		err = firmware.Verify(job.Image, firmware.Expect{Size: job.Size, SHA256: job.SHA256})
+	}
+	if err != nil {
 		code := "image"
 		if errors.Is(err, firmware.ErrChecksum) || errors.Is(err, firmware.ErrSize) {
 			code = "checksum"
@@ -189,7 +195,7 @@ func (m *Manager) run(ctx context.Context, job Job) {
 		m.fail(code, err)
 		return
 	}
-	err := m.runner.Flash(ctx, device.Request{Port: job.Port, Image: job.Image, SHA256: job.SHA256, Size: job.Size, Baud: job.Baud, BackupDir: job.BackupDir, ExpectMAC: job.ExpectMAC}, m.event)
+	err = m.runner.Flash(ctx, device.Request{Port: job.Port, Image: job.Image, SHA256: job.SHA256, Size: job.Size, Baud: job.Baud, BackupDir: job.BackupDir, ExpectMAC: job.ExpectMAC}, m.event)
 	m.finish(err)
 }
 

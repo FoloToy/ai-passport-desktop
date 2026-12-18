@@ -40,7 +40,7 @@ func runUI(server *desktop.Server, flash *flasher.Manager, sync *syncer.Manager)
 	}
 	server.ChooseFile = func(title string) (string, error) {
 		return app.Dialog.OpenFile().SetTitle(title).CanChooseFiles(true).CanChooseDirectories(false).
-			AddFilter("Firmware (*.bin)", "*.bin").AttachToWindow(window).PromptForSingleSelection()
+			AddFilter("Firmware (*.bin;*.zip)", "*.bin;*.zip").AttachToWindow(window).PromptForSingleSelection()
 	}
 	server.ChooseImage = func(title string) (string, error) {
 		return app.Dialog.OpenFile().SetTitle(title).CanChooseFiles(true).CanChooseDirectories(false).
