@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -95,11 +96,42 @@ func checkBootloader(b []byte) error {
 }
 
 func flashImage(ctx context.Context, connect Connector, req Request, on func(Event)) error {
-	data, err := validateImage(req)
-	if err != nil {
-		return err
+	var data []byte
+	var multiSegs []esp.Segment
+	var zipLog string
+	if req.ExpectMAC == "" && firmware.IsZipPathOrMagic(req.Image) {
+		pkg, err := firmware.ReadZipFile(req.Image, firmware.Expect{Size: req.Size, SHA256: req.SHA256})
+		if err != nil {
+			code := "image"
+			if errors.Is(err, firmware.ErrChecksum) || errors.Is(err, firmware.ErrSize) {
+				code = "checksum"
+			} else if errors.Is(err, firmware.ErrWrongChip) {
+				code = "image_chip"
+			}
+			return coded(code, "%v", err)
+		}
+		if pkg.IsSingleMerged() {
+			data = pkg.Segments[0].Data
+			zipLog = fmt.Sprintf("Unpacked ZIP firmware: %s (merged image @ 0x0)", pkg.Segments[0].Name)
+		} else {
+			parts := make([]string, 0, len(pkg.Segments))
+			for _, seg := range pkg.Segments {
+				multiSegs = append(multiSegs, esp.Segment{Offset: seg.Address, Data: seg.Data})
+				parts = append(parts, fmt.Sprintf("0x%x %s", seg.Address, seg.Name))
+			}
+			zipLog = fmt.Sprintf("Unpacked ZIP firmware (%d segments): %s", len(multiSegs), strings.Join(parts, ", "))
+		}
+	} else {
+		var err error
+		data, err = validateImage(req)
+		if err != nil {
+			return err
+		}
 	}
 	log := func(s string) { on(Event{Type: "log", Message: clip(s)}) }
+	if zipLog != "" {
+		log(zipLog)
+	}
 	on(Event{Type: "stage", Stage: "connecting"})
 	d, err := connect(req.Port, "default-reset", 4, log)
 	if permissionDenied(err) {
@@ -149,63 +181,83 @@ func flashImage(ctx context.Context, connect Connector, req Request, on func(Eve
 			return coded("image", "The backup is %d bytes but the device flash is %d bytes", len(data), size)
 		}
 	}
-	// When flashing a community play (not a full-flash backup) onto a device that already
-	// has Passport-Play-Installer resident at 0x6C0000, preserve the bootloader hook and
-	// resident Play Installer and vault/restore legacy_cardid via 0x6B4000 automatically.
-	var usbPlan *firmware.USBPlan
-	if req.ExpectMAC == "" {
-		if candidate := firmware.BuildUSBPlan(data); candidate != nil && hasResidentInstaller(d) {
-			usbPlan = candidate
-		}
-	}
-
-	if usbPlan != nil {
-		curCardID, _ := d.Read(CardIDOffset, CardIDSize, nil)
-		if usbPlan.VaultIdentity && len(curCardID) == CardIDSize && firmware.ReadCardID(curCardID) != nil {
-			log("Vaulting device identity to 0x6B4000…")
-			vaultSeg := []esp.Segment{{Offset: firmware.IDVaultStart, Data: curCardID}}
-			if err = d.Write(vaultSeg, nil); err != nil {
-				return coded("write", "Vault write failed: %v", err)
-			}
-			if err = verify(d, vaultSeg); err != nil {
-				return coded("write", "%v", err)
+	if len(multiSegs) > 0 {
+		for _, seg := range multiSegs {
+			if seg.Offset+len(seg.Data) > size {
+				return coded("image", "Firmware segment at 0x%x exceeds the %s device flash", seg.Offset, orUnknown(esp.SizeName(size)))
 			}
 		}
-		segs := make([]esp.Segment, 0, len(usbPlan.Segments))
-		for _, s := range usbPlan.Segments {
-			segs = append(segs, esp.Segment{Offset: s.Offset, Data: s.Data})
-		}
-		log(fmt.Sprintf("Resident wireless installer detected — preserving installer while writing play (%d segments)", len(segs)))
+		backupCardIDSegments(d, multiSegs, mac, req.BackupDir, on)
 		on(Event{Type: "stage", Stage: "writing"})
-		if err = d.Write(segs, percent(on)); err != nil {
+		if err = d.Write(multiSegs, percent(on)); err != nil {
 			return coded("write", "Write failed: %v", err)
 		}
 		on(Event{Type: "stage", Stage: "verifying"})
-		if err = verify(d, segs); err != nil {
+		if err = verify(d, multiSegs); err != nil {
 			return coded("write", "%v", err)
 		}
-		if !usbPlan.VaultIdentity && (len(curCardID) != CardIDSize || firmware.ReadCardID(curCardID) == nil) {
-			if vaultBytes, rerr := d.Read(firmware.IDVaultStart, firmware.IDVaultSize, nil); rerr == nil && len(vaultBytes) == firmware.IDVaultSize && firmware.ReadCardID(vaultBytes) != nil {
-				log("Restoring device identity from 0x6B4000 to 0x356000…")
-				restoreSeg := []esp.Segment{{Offset: CardIDOffset, Data: vaultBytes}}
-				if err = d.Write(restoreSeg, nil); err != nil {
-					return coded("write", "Identity restore failed: %v", err)
+	} else {
+		if len(data) > size {
+			return coded("image", "Firmware is %d bytes but the device flash is %d bytes", len(data), size)
+		}
+		// When flashing a community play (not a full-flash backup) onto a device that already
+		// has Passport-Play-Installer resident at 0x6C0000, preserve the bootloader hook and
+		// resident Play Installer and vault/restore legacy_cardid via 0x6B4000 automatically.
+		var usbPlan *firmware.USBPlan
+		if req.ExpectMAC == "" {
+			if candidate := firmware.BuildUSBPlan(data); candidate != nil && hasResidentInstaller(d) {
+				usbPlan = candidate
+			}
+		}
+
+		if usbPlan != nil {
+			curCardID, _ := d.Read(CardIDOffset, CardIDSize, nil)
+			if usbPlan.VaultIdentity && len(curCardID) == CardIDSize && firmware.ReadCardID(curCardID) != nil {
+				log("Vaulting device identity to 0x6B4000…")
+				vaultSeg := []esp.Segment{{Offset: firmware.IDVaultStart, Data: curCardID}}
+				if err = d.Write(vaultSeg, nil); err != nil {
+					return coded("write", "Vault write failed: %v", err)
 				}
-				if err = verify(d, restoreSeg); err != nil {
+				if err = verify(d, vaultSeg); err != nil {
 					return coded("write", "%v", err)
 				}
 			}
-		}
-	} else {
-		backupCardID(d, data, mac, req.BackupDir, on)
+			segs := make([]esp.Segment, 0, len(usbPlan.Segments))
+			for _, s := range usbPlan.Segments {
+				segs = append(segs, esp.Segment{Offset: s.Offset, Data: s.Data})
+			}
+			log(fmt.Sprintf("Resident wireless installer detected — preserving installer while writing play (%d segments)", len(segs)))
+			on(Event{Type: "stage", Stage: "writing"})
+			if err = d.Write(segs, percent(on)); err != nil {
+				return coded("write", "Write failed: %v", err)
+			}
+			on(Event{Type: "stage", Stage: "verifying"})
+			if err = verify(d, segs); err != nil {
+				return coded("write", "%v", err)
+			}
+			if !usbPlan.VaultIdentity && (len(curCardID) != CardIDSize || firmware.ReadCardID(curCardID) == nil) {
+				if vaultBytes, rerr := d.Read(firmware.IDVaultStart, firmware.IDVaultSize, nil); rerr == nil && len(vaultBytes) == firmware.IDVaultSize && firmware.ReadCardID(vaultBytes) != nil {
+					log("Restoring device identity from 0x6B4000 to 0x356000…")
+					restoreSeg := []esp.Segment{{Offset: CardIDOffset, Data: vaultBytes}}
+					if err = d.Write(restoreSeg, nil); err != nil {
+						return coded("write", "Identity restore failed: %v", err)
+					}
+					if err = verify(d, restoreSeg); err != nil {
+						return coded("write", "%v", err)
+					}
+				}
+			}
+		} else {
+			backupCardID(d, data, mac, req.BackupDir, on)
 
-		on(Event{Type: "stage", Stage: "writing"})
-		if err = d.Write([]esp.Segment{{Offset: 0, Data: data}}, percent(on)); err != nil {
-			return coded("write", "Write failed: %v", err)
-		}
-		on(Event{Type: "stage", Stage: "verifying"})
-		if err = verify(d, []esp.Segment{{Offset: 0, Data: data}}); err != nil {
-			return coded("write", "%v", err)
+			on(Event{Type: "stage", Stage: "writing"})
+			if err = d.Write([]esp.Segment{{Offset: 0, Data: data}}, percent(on)); err != nil {
+				return coded("write", "Write failed: %v", err)
+			}
+			on(Event{Type: "stage", Stage: "verifying"})
+			if err = verify(d, []esp.Segment{{Offset: 0, Data: data}}); err != nil {
+				return coded("write", "%v", err)
+			}
 		}
 	}
 	on(Event{Type: "progress", Percent: 100})
@@ -248,7 +300,22 @@ func verify(d Device, segs []esp.Segment) error {
 // it. Community images are merged from 0x0; ones longer than 0x356000 overwrite cardid
 // (the device's SN and keys). The copy lets FoloToy recover the identity later.
 func backupCardID(d Device, data []byte, mac, dir string, on func(Event)) {
-	if dir == "" || len(data) <= CardIDOffset {
+	backupCardIDSegments(d, []esp.Segment{{Offset: 0, Data: data}}, mac, dir, on)
+}
+
+func backupCardIDSegments(d Device, segs []esp.Segment, mac, dir string, on func(Event)) {
+	if dir == "" {
+		return
+	}
+	cardStart := CardIDOffset
+	cardEnd := CardIDOffset + CardIDSize
+	var overlapping []esp.Segment
+	for _, seg := range segs {
+		if seg.Offset < cardEnd && seg.Offset+len(seg.Data) > cardStart {
+			overlapping = append(overlapping, seg)
+		}
+	}
+	if len(overlapping) == 0 {
 		return
 	}
 	current, err := d.Read(CardIDOffset, CardIDSize, nil)
@@ -257,8 +324,13 @@ func backupCardID(d Device, data []byte, mac, dir string, on func(Event)) {
 		return
 	}
 	status := cardIDStatus(current)
-	end := min(len(data), CardIDOffset+CardIDSize)
-	unchanged := bytes.Equal(data[CardIDOffset:end], current[:end-CardIDOffset]) && end == CardIDOffset+CardIDSize
+	unchanged := false
+	if len(overlapping) == 1 {
+		seg := overlapping[0]
+		if seg.Offset <= cardStart && seg.Offset+len(seg.Data) >= cardEnd {
+			unchanged = bytes.Equal(seg.Data[cardStart-seg.Offset:cardEnd-seg.Offset], current)
+		}
+	}
 	on(Event{Type: "cardid", Status: status, Overwrite: !unchanged})
 	if status == "blank_ff" || status == "blank_00" || unchanged {
 		return
