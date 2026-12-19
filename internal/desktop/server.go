@@ -329,7 +329,11 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			fail(w, "request", errors.New("invalid SN"))
 			return
 		}
-		out = map[string]string{"product": lookupProduct(r.Context(), s.origin(), body.SN)}
+		prod := lookupProduct(r.Context(), s.origin(), body.SN)
+		out = map[string]string{
+			"product": prod,
+			"variant": string(factory.ResolveVariant(prod, factory.IsIntlOrigin(s.origin()))),
+		}
 	case "/api/passport/load":
 		var rec *passportLoad
 		if rec, err = s.loadPassport(body.SN); err == nil {

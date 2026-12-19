@@ -614,3 +614,18 @@ textarea.field { resize: vertical; min-height: 70px; }
 .crop-wrap canvas:active { cursor: grabbing; }
 .install-row .btn[data-action="wireless-open"] { white-space: nowrap; }
 @media (max-width: 900px) { .pp-layout { grid-template-columns: 1fr; } .pp-side { position: static; } .pp-trae { grid-template-columns: repeat(4, 1fr); } }
+.fw-sn-input-row { display: flex; gap: 8px; align-items: center; }
+.fw-sn-input-row .field { flex: 1; }
+.fw-variant-label { margin: 0 0 8px; font-size: 13px; }
+.fw-variant-list { display: flex; flex-direction: column; gap: 8px; }
+.fw-variant-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; text-align: left; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--line, #2b3230); background: var(--surface, rgba(255,255,255,0.03)); color: inherit; cursor: pointer; transition: border-color .15s, background .15s; }
+.fw-variant-card:hover:not(:disabled) { border-color: var(--green, #18c964); }
+.fw-variant-card.highlight { border-color: rgba(24, 201, 100, 0.55); background: rgba(24, 201, 100, 0.06); }
+.fw-variant-card.selected { border-width: 1.5px; border-color: var(--green, #18c964); background: rgba(24, 201, 100, 0.13); }
+.fw-variant-card:disabled { opacity: .6; cursor: not-allowed; }
+.fw-variant-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fw-variant-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13.5px; }
+.fw-variant-body small { color: var(--muted, #8d9792); font-size: 12px; line-height: 1.4; }
+.fw-variant-mark { color: var(--green, #18c964); font-weight: 800; font-size: 16px; min-width: 18px; text-align: right; }
+.pill-s.purple { background: rgba(168, 85, 247, 0.16); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); }
+.mt6 { margin-top: 6px; }

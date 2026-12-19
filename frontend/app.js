@@ -1057,8 +1057,8 @@ function updateRestore() {
   }
   const full = $('#restore-full');
   if (full) full.disabled = S.server.flash.active;
-  const variant = $('#restore-variant');
-  if (variant) variant.disabled = S.server.flash.active;
+  document.querySelectorAll('[data-action="pick-restore-variant"], [data-action="lookup-restore-sn"], #restore-sn-input')
+    .forEach(el => { el.disabled = S.server.flash.active; });
 }
 
 async function startRestore() {
@@ -1432,6 +1432,15 @@ const actions = {
   'restore-confirm': () => { S.restore.confirm = true; updateRestore(); },
   'restore-unconfirm': () => { S.restore.confirm = false; updateRestore(); },
   'restore-go': () => startRestore(),
+  'pick-restore-variant': el => {
+    S.restore.variant = el.dataset.variant || '';
+    S.restore.userPicked = true;
+    render();
+  },
+  'lookup-restore-sn': () => {
+    const inp = $('#restore-sn-input');
+    lookupRestoreSn(inp ? inp.value : '', false);
+  },
   'restore-retry': async () => { await api('flash/reset', {}).catch(() => {}); await startRestore(); },
   'restore-reset': async () => { await api('flash/reset', {}).catch(() => {}); await poll(true); },
   'backup-go': async () => {
