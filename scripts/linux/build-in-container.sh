@@ -25,6 +25,7 @@ case "$edition" in
     file_prefix=AI-Passport
     display_name="AI Passport"
     homepage="https://ai-passport.folotoy.cn/tools/desktop-app/"
+    maintainer="Shanghai SiliconPear Technology Co., Ltd. <legal@folotoy.com>"
     udev_rule=60-ai-passport.rules
     ;;
   global)
@@ -32,6 +33,7 @@ case "$edition" in
     file_prefix=AI-Passport-Global
     display_name="AI Passport Global"
     homepage="https://ai-passport.folotoy.com/tools/desktop-app/"
+    maintainer="SiliconPear Technology (Hong Kong) Limited <legal@folotoy.com>"
     udev_rule=60-ai-passport-global.rules
     ;;
   *)
@@ -90,7 +92,7 @@ cat > "$root/DEBIAN/control" <<CONTROL
 Package: $pkg_name
 Version: $VERSION
 Architecture: $ARCH
-Maintainer: FoloToy <https://github.com/FoloToy/ai-passport-desktop>
+Maintainer: $maintainer
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libc6 (>= 2.35), libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0
 Recommends: bluez

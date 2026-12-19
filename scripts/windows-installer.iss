@@ -16,6 +16,9 @@
 #ifndef AppIdVal
   #define AppIdVal "{{6C1F1C38-2E57-4E1B-9C0B-2F5D3A9F7A41}"
 #endif
+#ifndef AppPublisher
+  #define AppPublisher "Shanghai SiliconPear Technology Co., Ltd."
+#endif
 #ifndef AppPublisherURL
   #define AppPublisherURL "https://ai-passport.folotoy.cn/plays/"
 #endif
@@ -30,7 +33,7 @@
 AppId={#AppIdVal}
 AppName={#AppTitle}
 AppVersion={#AppVersion}
-AppPublisher=FoloToy
+AppPublisher={#AppPublisher}
 AppPublisherURL={#AppPublisherURL}
 DefaultDirName={localappdata}\Programs\FoloToy\{#InstallFolder}
 ; Same AppId as before 0.9 for CN, so CN upgrades the old "AI Passport 玩法社区" in place; move it to the new folder.

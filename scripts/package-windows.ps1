@@ -23,6 +23,7 @@ if ($Edition -eq 'global') {
     $filePrefix = 'AI-Passport-Global'
     $exeName = 'AI Passport Global.exe'
     $appId = '{{9E4A2B17-7C31-4D82-A5F0-8B2E6C1D4F92}'
+    $publisher = 'SiliconPear Technology (Hong Kong) Limited'
     $publisherUrl = 'https://ai-passport.folotoy.com/plays/'
     $installFolder = 'AI Passport Global'
 } else {
@@ -30,6 +31,7 @@ if ($Edition -eq 'global') {
     $filePrefix = 'AI-Passport'
     $exeName = 'AI Passport.exe'
     $appId = '{{6C1F1C38-2E57-4E1B-9C0B-2F5D3A9F7A41}'
+    $publisher = 'Shanghai SiliconPear Technology Co., Ltd.'
     $publisherUrl = 'https://ai-passport.folotoy.cn/plays/'
     $installFolder = 'AI Passport'
 }
@@ -115,6 +117,7 @@ Invoke-Checked $iscc @(
     "/DAppTitle=$appTitle",
     "/DExeName=$exeName",
     "/DAppIdVal=$appId",
+    "/DAppPublisher=$publisher",
     "/DAppPublisherURL=$publisherUrl",
     "/DInstallFolder=$installFolder",
     "/DOutputBase=$setupBase",

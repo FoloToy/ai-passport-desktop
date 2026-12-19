@@ -114,3 +114,15 @@ test('Top-right bar omits login and language buttons (keeps only sync/update pil
   assert.equal(rightHtml, '');
   assert.doesNotMatch(rightHtml, /lang-toggle|account-chip|data-action="login"/);
 });
+
+test('operatorName matches Mainland China and Overseas legal entities in zh and en', () => {
+  const ctxZh = vm.createContext({ lang: 'zh' });
+  const ctxEn = vm.createContext({ lang: 'en' });
+  vm.runInContext(extract('operatorName'), ctxZh);
+  vm.runInContext(extract('operatorName'), ctxEn);
+
+  assert.equal(ctxZh.operatorName('https://ai-passport.folotoy.cn'), '上海喜梨信息科技有限公司');
+  assert.equal(ctxEn.operatorName('https://ai-passport.folotoy.cn'), 'Shanghai SiliconPear Technology Co., Ltd.');
+  assert.equal(ctxZh.operatorName('https://ai-passport.folotoy.com'), '喜梨科技香港有限公司');
+  assert.equal(ctxEn.operatorName('https://ai-passport.folotoy.com'), 'SiliconPear Technology (Hong Kong) Limited');
+});
