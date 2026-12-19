@@ -35,15 +35,19 @@ const (
 	VariantMotionCN     Variant = "ai-passport-motion-cn"
 	VariantMotionIntl   Variant = "ai-passport-motion-intl"
 	VariantTrae         Variant = "trae-default"
+	VariantJD           Variant = "jd-default"
+	VariantWatcha       Variant = "watcha-default"
 )
 
-// AllVariants lists every supported default firmware variant.
+// AllVariants lists every supported default & activity firmware variant.
 var AllVariants = []Variant{
 	VariantStandardCN,
 	VariantStandardIntl,
 	VariantMotionCN,
 	VariantMotionIntl,
 	VariantTrae,
+	VariantJD,
+	VariantWatcha,
 }
 
 // IsMotion reports whether the variant is a Motion Edition (P-20) firmware.
@@ -65,12 +69,21 @@ const (
 	partTableOffset  = 0x8000
 	factoryAppOffset = 0x10000
 	imgavaOffset     = 0x3FA000
+	petartOffset     = 0x500000
+	petartSize       = 0x100000
 	netcfgOffset     = 0x6BC000
 	netcfgSize       = 0x4000
 	installerOffset  = 0x6C0000
 	installerSize    = 0x140000
 	traeRecOffset    = 0x700000
 	traeRecSize      = 0x100000
+
+	jdReleaseSubpath = "jd-default/2.0.58-r2"
+	jdReleaseVersion = "2.0.58-jd-main"
+	watchaBinSubpath = "watcha-default/watcha.bin"
+	watchaSize       = 2298224
+	watchaSHA256     = "67c0ec93a2afab24e1642119940f1faccd09874695100aca5e10ff73c21356e5"
+	watchaVersion    = "watcha-v3h-1013-3-g1bc6f29-dirt"
 )
 
 var (
@@ -94,6 +107,8 @@ func NormalizeProduct(v string) string {
 		return "motion"
 	case t == "jd-passport":
 		return "jd"
+	case t == "watcha-passport" || t == "watcha":
+		return "watcha"
 	case t == "trae" || t == "traecard" || strings.HasPrefix(t, "trae-") || strings.Contains(t, "trae-card"):
 		return "trae"
 	default:
@@ -223,6 +238,10 @@ func ResolveVariant(product string, isIntl bool) Variant {
 	switch strings.ToLower(strings.TrimSpace(product)) {
 	case "trae":
 		return VariantTrae
+	case "jd":
+		return VariantJD
+	case "watcha":
+		return VariantWatcha
 	case "motion":
 		if isIntl {
 			return VariantMotionIntl
@@ -238,9 +257,18 @@ func ResolveVariant(product string, isIntl bool) Variant {
 
 // Addresses returns the expected filename -> flash offset map for variant.
 func Addresses(variant Variant) map[string]int {
+	if variant == VariantWatcha {
+		return map[string]int{"watcha.bin": 0}
+	}
 	m := map[string]int{
 		"bootloader.bin":      0,
 		"partition-table.bin": partTableOffset,
+	}
+	if variant == VariantJD {
+		m["trae_card.bin"] = factoryAppOffset
+		m["imgava.bin"] = imgavaOffset
+		m["petart.bin"] = petartOffset
+		return m
 	}
 	if variant.IsMotion() {
 		m["AI-PASSPORT-Offline.bin"] = factoryAppOffset
@@ -334,6 +362,124 @@ func Download(
 		return b, nil
 	}
 
+	trimmedOrigin := strings.TrimRight(strings.TrimSpace(origin), "/")
+	if variant == VariantWatcha {
+		var data []byte
+		verCacheDir := ""
+		if cacheDir != "" {
+			verCacheDir = filepath.Join(cacheDir, string(variant), sanitizePathPart(watchaVersion))
+			if b, err := os.ReadFile(filepath.Join(verCacheDir, "watcha.bin")); err == nil && len(b) == watchaSize {
+				sum := sha256.Sum256(b)
+				if hex.EncodeToString(sum[:]) == watchaSHA256 {
+					data = b
+				}
+			}
+		}
+		if len(data) == 0 {
+			var err error
+			data, err = getBytes(trimmedOrigin + "/assets/firmwares/" + watchaBinSubpath + "?sha=" + watchaSHA256)
+			if err != nil {
+				return nil, err
+			}
+			sum := sha256.Sum256(data)
+			if len(data) != watchaSize || hex.EncodeToString(sum[:]) != watchaSHA256 {
+				return nil, fmt.Errorf("%w: watcha.bin checksum mismatch", ErrCorrupt)
+			}
+			if verCacheDir != "" && os.MkdirAll(verCacheDir, 0o755) == nil {
+				dest := filepath.Join(verCacheDir, "watcha.bin")
+				tmp := dest + ".tmp"
+				if os.WriteFile(tmp, data, 0o644) == nil {
+					_ = os.Rename(tmp, dest)
+				}
+			}
+		}
+		if progress != nil {
+			progress(int64(len(data)), int64(len(data)))
+		}
+		segs := []esp.Segment{{Offset: 0, Data: data}}
+		if err := CheckManifestSegments(segs, variant); err != nil {
+			return nil, err
+		}
+		return &OnlineImage{Variant: variant, Version: watchaVersion, Segments: segs}, nil
+	}
+	if variant == VariantJD {
+		jdBase := trimmedOrigin + "/assets/firmwares/" + jdReleaseSubpath
+		rawManifest, err := getBytes(jdBase + "/firmware-manifest.json")
+		if err != nil {
+			return nil, err
+		}
+		var jm struct {
+			Version  string `json:"version"`
+			Segments []struct {
+				File   string `json:"file"`
+				Offset int    `json:"offset"`
+				Size   int    `json:"size"`
+				SHA256 string `json:"sha256"`
+			} `json:"segments"`
+		}
+		if err := json.Unmarshal(rawManifest, &jm); err != nil {
+			return nil, fmt.Errorf("%w: invalid JD manifest JSON: %v", ErrCorrupt, err)
+		}
+		want := Addresses(variant)
+		if jm.Version != jdReleaseVersion || len(jm.Segments) != len(want) {
+			return nil, fmt.Errorf("%w: unexpected JD manifest", ErrCorrupt)
+		}
+		var total int64
+		for _, f := range jm.Segments {
+			addr, ok := want[f.File]
+			sha := strings.ToLower(strings.TrimSpace(f.SHA256))
+			if !ok || f.Offset != addr || f.Size <= 0 || !sha256Pattern.MatchString(sha) {
+				return nil, fmt.Errorf("%w: unexpected JD segment %q", ErrCorrupt, f.File)
+			}
+			total += int64(f.Size)
+		}
+		var done int64
+		segs := make([]esp.Segment, 0, len(jm.Segments))
+		verCacheDir := ""
+		if cacheDir != "" {
+			verCacheDir = filepath.Join(cacheDir, string(variant), sanitizePathPart(jm.Version))
+		}
+		for _, f := range jm.Segments {
+			sha := strings.ToLower(strings.TrimSpace(f.SHA256))
+			var data []byte
+			if verCacheDir != "" {
+				if b, err := os.ReadFile(filepath.Join(verCacheDir, f.File)); err == nil && len(b) == f.Size {
+					sum := sha256.Sum256(b)
+					if hex.EncodeToString(sum[:]) == sha {
+						data = b
+					}
+				}
+			}
+			if len(data) == 0 {
+				u := fmt.Sprintf("%s/%s?v=%s&sha=%s", jdBase, f.File, url.QueryEscape(jm.Version), sha[:12])
+				data, err = getBytes(u)
+				if err != nil {
+					return nil, err
+				}
+				sum := sha256.Sum256(data)
+				if len(data) != f.Size || hex.EncodeToString(sum[:]) != sha {
+					return nil, fmt.Errorf("%w: %s checksum mismatch", ErrCorrupt, f.File)
+				}
+				if verCacheDir != "" && os.MkdirAll(verCacheDir, 0o755) == nil {
+					dest := filepath.Join(verCacheDir, f.File)
+					tmp := dest + ".tmp"
+					if os.WriteFile(tmp, data, 0o644) == nil {
+						_ = os.Rename(tmp, dest)
+					}
+				}
+			}
+			done += int64(f.Size)
+			if progress != nil {
+				progress(done, total)
+			}
+			segs = append(segs, esp.Segment{Offset: f.Offset, Data: data})
+		}
+		sort.Slice(segs, func(i, j int) bool { return segs[i].Offset < segs[j].Offset })
+		if err := CheckManifestSegments(segs, variant); err != nil {
+			return nil, err
+		}
+		return &OnlineImage{Variant: variant, Version: jm.Version, Segments: segs}, nil
+	}
 	rawManifest, err := getBytes(base + "/manifest.json")
 	if err != nil {
 		return nil, err
@@ -442,6 +588,12 @@ func sanitizePathPart(s string) string {
 // CheckManifestSegments runs the website & Android structural checks on downloaded
 // segments before anything is written to the device.
 func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
+	if variant == VariantWatcha {
+		if len(segs) != 1 || segs[0].Offset != 0 || len(segs[0].Data) != watchaSize || segs[0].Data[0] != 0xE9 {
+			return fmt.Errorf("%w: invalid watcha firmware image", ErrCorrupt)
+		}
+		return nil
+	}
 	by := map[int][]byte{}
 	for _, s := range segs {
 		by[s.Offset] = s.Data
@@ -476,7 +628,20 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 		return err
 	}
 
-	if variant.IsMotion() {
+	if variant == VariantJD {
+		if err := need("cardid", CardIDOffset, CardIDSize); err != nil {
+			return err
+		}
+		if err := need("imgava", imgavaOffset, 1048576); err != nil {
+			return err
+		}
+		if err := need("petart", petartOffset, petartSize); err != nil {
+			return err
+		}
+		if pet := by[petartOffset]; len(pet) == 0 || len(pet) > petartSize {
+			return fmt.Errorf("%w: petart segment size invalid", ErrCorrupt)
+		}
+	} else if variant.IsMotion() {
 		if err := need("legacy_cardid", CardIDOffset, CardIDSize); err != nil {
 			if err2 := need("cardid", CardIDOffset, CardIDSize); err2 != nil {
 				return err

@@ -280,9 +280,6 @@ func (j *restoreJob) resolveRestoreFirmware(mac string, offlineSegs []esp.Segmen
 		j.log("Selected default firmware edition: %s", target)
 	} else {
 		product = factory.LookupProduct(ctx, j.httpClient, j.onlineOrigin, "", sn)
-		if product == "jd" {
-			return nil, "", coded("jd", "JD edition AI Passport requires the dedicated JD restore page on the community website")
-		}
 		target = factory.ResolveVariant(product, factory.IsIntlOrigin(j.onlineOrigin))
 		j.log("Detected device edition %q -> firmware variant %s", product, target)
 	}

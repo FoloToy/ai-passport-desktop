@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/FoloToy/ai-passport-desktop/pkg/esp"
 )
 
 func TestNormalizeAndReadProduct(t *testing.T) {
@@ -17,6 +19,7 @@ func TestNormalizeAndReadProduct(t *testing.T) {
 		"ai-passport-motion": "motion",
 		"motion_passport":    "motion",
 		"jd-passport":        "jd",
+		"watcha-passport":    "watcha",
 		"trae-card":          "trae",
 		"TRAE":               "trae",
 		"ai-passport":        "standard",
@@ -82,6 +85,19 @@ func TestResolveVariantAndIntlOrigin(t *testing.T) {
 	}
 	if ResolveVariant("trae", true) != VariantTrae {
 		t.Fatal("trae resolve mismatch")
+	}
+	if ResolveVariant("jd", false) != VariantJD || ResolveVariant("watcha", false) != VariantWatcha {
+		t.Fatal("jd/watcha resolve mismatch")
+	}
+	if len(AllVariants) != 7 {
+		t.Fatalf("AllVariants len=%d, want 7", len(AllVariants))
+	}
+	watcha := append([]byte{0xE9}, make([]byte, watchaSize-1)...)
+	if err := CheckManifestSegments([]esp.Segment{{Offset: 0, Data: watcha}}, VariantWatcha); err != nil {
+		t.Fatalf("watcha check failed: %v", err)
+	}
+	if err := CheckManifestSegments([]esp.Segment{{Offset: 0, Data: []byte{0xE9, 0x00}}}, VariantWatcha); err == nil {
+		t.Fatal("expected short watcha image to fail")
 	}
 }
 

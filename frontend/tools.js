@@ -36,8 +36,18 @@ Object.assign(I18N.zh, {
   batch_title: '展会批量下载', batch_lead: n => `下载玩法社区首页第一屏 ${n} 个玩法的固件，下载后可以离线刷机，适合展会使用。固件服务器有下载频率限制，被限流时会自动等待后继续。`,
   batch_start: '开始下载', batch_stop: '停止', batch_running: (d, n) => `正在下载 ${d} / ${n}`, batch_done: (d, n, f) => `已下载 ${d} / ${n}` + (f ? `，${f} 个失败` : ''),
   batch_wait: w => `固件服务器限流中，${w} 后继续`, batch_none: '玩法库还是空的，请先更新玩法库。',
-  r_fw_auto: '自动识别（推荐）', r_fw_standard_cn: '标准版（中国大陆）', r_fw_standard_intl: '标准版（国际）',
-  r_fw_motion_cn: '体感版 Motion（中国大陆）', r_fw_motion_intl: '体感版 Motion（国际）', r_fw_trae: 'TRAE 定制版',
+  r_fw_auto: '按设备 SN 自动匹配', r_fw_auto_sub: '插上数据线后自动读取 SN 并恢复对应的出厂固件',
+  r_fw_standard_cn: '标准版（中国大陆）', r_fw_standard_cn_sub: '经典 AI Passport 默认通行证固件',
+  r_fw_standard_intl: '标准版（国际）', r_fw_standard_intl_sub: '标准版默认固件 · 含常驻无线安装器',
+  r_fw_motion_cn: 'Motion 体感版（中国大陆）', r_fw_motion_cn_sub: 'AI Passport Motion 专属 · 含体感手柄与无线安装器',
+  r_fw_motion_intl: 'Motion 体感版（国际）', r_fw_motion_intl_sub: 'AI Passport Motion 国际版 · 含体感手柄与无线安装器',
+  r_fw_trae: 'TRAE 联名定制版', r_fw_trae_sub: 'TRAE 活动联名款默认通行证固件',
+  r_fw_jd: '京东 Joy 联名版', r_fw_jd_sub: '京东联名定制版固件 · 含宠物资源（2.0.58）',
+  r_fw_watcha: 'Watcha 活动定制版', r_fw_watcha_sub: 'Watcha 活动定制款专属固件',
+  r_fw_choose: '选择要恢复的固件版本', r_fw_matched: '匹配当前设备 · 推荐', r_fw_rec: '推荐', r_fw_event: '活动 / 定制版',
+  r_fw_sn_label: '按设备 SN 匹配推荐固件（选填，12 位十六进制）', r_fw_sn_ph: '例如 2025650290bc（或自动识别已连接过的设备）',
+  r_fw_sn_btn: '识别型号', r_fw_sn_checking: '正在按 SN 识别型号…',
+  r_fw_sn_hit: sn => `已根据 SN（${sn.slice(-4).toUpperCase()}）高亮推荐固件，也可在下方任选其他官方或活动版固件`,
   r_fw_online: v => `在线自动匹配（离线兜底：${v}）`,
   r_downloading: '正在下载官方默认固件', r_downloading_sub: '按设备型号自动匹配并校验官方默认固件',
   err_jd: '京东版 AI Passport 需要专用恢复方式，请在玩法社区网站打开京东版恢复页面。',
@@ -77,8 +87,18 @@ Object.assign(I18N.en, {
   batch_title: 'Batch download for events', batch_lead: n => `Download the firmware of the ${n} plays on the first screen of the community so they can be installed offline, for example at a show. The firmware server limits downloads; when it does, the download waits and then continues.`,
   batch_start: 'Start download', batch_stop: 'Stop', batch_running: (d, n) => `Downloading ${d} / ${n}`, batch_done: (d, n, f) => `Downloaded ${d} / ${n}` + (f ? `, ${f} failed` : ''),
   batch_wait: w => `The firmware server is limiting downloads. Continuing in ${w}`, batch_none: 'The library is empty. Update it first.',
-  r_fw_auto: 'Auto-detect (recommended)', r_fw_standard_cn: 'Standard (CN)', r_fw_standard_intl: 'Standard (Global)',
-  r_fw_motion_cn: 'Motion Edition (CN)', r_fw_motion_intl: 'Motion Edition (Global)', r_fw_trae: 'TRAE Edition',
+  r_fw_auto: 'Auto-match by device SN', r_fw_auto_sub: 'Reads device SN over USB and restores the matching factory firmware',
+  r_fw_standard_cn: 'Standard (CN)', r_fw_standard_cn_sub: 'Classic AI Passport default badge firmware',
+  r_fw_standard_intl: 'Standard (Global)', r_fw_standard_intl_sub: 'Global default firmware with resident wireless installer',
+  r_fw_motion_cn: 'Motion Edition (CN)', r_fw_motion_cn_sub: 'AI Passport Motion with gamepad & wireless installer',
+  r_fw_motion_intl: 'Motion Edition (Global)', r_fw_motion_intl_sub: 'Global Motion Edition with gamepad & wireless installer',
+  r_fw_trae: 'TRAE Edition', r_fw_trae_sub: 'TRAE partner edition default firmware',
+  r_fw_jd: 'JD Edition', r_fw_jd_sub: 'JD partner edition firmware with pet art (2.0.58)',
+  r_fw_watcha: 'Watcha Event Edition', r_fw_watcha_sub: 'Watcha event edition firmware',
+  r_fw_choose: 'Choose firmware to restore', r_fw_matched: 'Matched · Recommended', r_fw_rec: 'Recommended', r_fw_event: 'Event / Partner',
+  r_fw_sn_label: 'Match firmware by device SN (optional, 12-hex)', r_fw_sn_ph: 'e.g. 2025650290bc (auto-filled from known device)',
+  r_fw_sn_btn: 'Check SN', r_fw_sn_checking: 'Checking device model by SN…',
+  r_fw_sn_hit: sn => `Highlighted recommendation for SN ${sn.slice(-4).toUpperCase()}. You can also pick any other edition below.`,
   r_fw_online: v => `Auto online (offline fallback: ${v})`,
   r_downloading: 'Downloading official firmware', r_downloading_sub: 'Matching your device edition and verifying files',
   err_jd: 'The JD edition of AI Passport uses its own restore page on the community website.',
@@ -178,11 +198,113 @@ function renderTools() {
   return renderDevice();
 }
 
+const RESTORE_VARIANTS = [
+  { id: 'ai-passport-default', title: 'r_fw_standard_cn', sub: 'r_fw_standard_cn_sub', event: false },
+  { id: 'ai-passport-default-intl', title: 'r_fw_standard_intl', sub: 'r_fw_standard_intl_sub', event: false },
+  { id: 'ai-passport-motion-cn', title: 'r_fw_motion_cn', sub: 'r_fw_motion_cn_sub', event: false },
+  { id: 'ai-passport-motion-intl', title: 'r_fw_motion_intl', sub: 'r_fw_motion_intl_sub', event: false },
+  { id: 'trae-default', title: 'r_fw_trae', sub: 'r_fw_trae_sub', event: true },
+  { id: 'jd-default', title: 'r_fw_jd', sub: 'r_fw_jd_sub', event: true },
+  { id: 'watcha-default', title: 'r_fw_watcha', sub: 'r_fw_watcha_sub', event: true },
+];
+
+function extractSn12(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/[?&]s=([0-9a-fA-F]{12})/);
+  if (m) return m[1].toLowerCase();
+  const clean = s.replace(/[:\-\s]/g, '').toLowerCase();
+  return /^[0-9a-f]{12}$/.test(clean) ? clean : '';
+}
+
+async function lookupRestoreSn(snInput, autoTriggered = false) {
+  const sn = extractSn12(snInput);
+  S.restore.sn = snInput;
+  if (!sn) {
+    S.restore.matchedSn = '';
+    S.restore.matchedVariant = '';
+    S.restore.checkingSn = false;
+    if (!S.restore.userPicked) S.restore.variant = '';
+    if (!autoTriggered && parseRoute().tool === 'restore') render();
+    return;
+  }
+  if (S.restore.checkedSn === sn && S.restore.matchedVariant) return;
+  S.restore.checkingSn = true;
+  S.restore.checkedSn = sn;
+  if (parseRoute().tool === 'restore') render();
+  try {
+    const res = await api('passport/product', { sn });
+    if (S.restore.checkedSn !== sn) return;
+    if (res && res.product && res.product !== 'unknown' && res.variant) {
+      S.restore.matchedSn = sn;
+      S.restore.matchedVariant = res.variant;
+      if (!S.restore.userPicked) S.restore.variant = res.variant;
+    } else {
+      S.restore.matchedSn = '';
+      S.restore.matchedVariant = '';
+    }
+  } catch (_) {
+    S.restore.matchedSn = '';
+    S.restore.matchedVariant = '';
+  } finally {
+    S.restore.checkingSn = false;
+    if (parseRoute().tool === 'restore') render();
+  }
+}
+
+function renderRestoreVariantPicker(busy) {
+  const matched = S.restore.matchedVariant || '';
+  const selected = S.restore.variant || '';
+  const ordered = matched
+    ? RESTORE_VARIANTS.filter(v => v.id === matched).concat(RESTORE_VARIANTS.filter(v => v.id !== matched))
+    : RESTORE_VARIANTS;
+  const rows = [];
+  if (!matched) {
+    const isSel = selected === '';
+    rows.push(`<button type="button" class="fw-variant-card highlight${isSel ? ' selected' : ''}" data-action="pick-restore-variant" data-variant="" ${busy ? 'disabled' : ''}>
+      <span class="fw-variant-body"><span class="fw-variant-head"><b>${esc(t('r_fw_auto'))}</b><span class="pill-s green">${esc(t('r_fw_rec'))}</span></span><small>${esc(t('r_fw_auto_sub'))}</small></span>
+      <span class="fw-variant-mark">${isSel ? '✓' : ''}</span></button>`);
+  }
+  for (const v of ordered) {
+    const isMatch = v.id === matched;
+    const isSel = selected === v.id;
+    const badge = isMatch
+      ? `<span class="pill-s green">${esc(t('r_fw_matched'))}</span>`
+      : (v.event ? `<span class="pill-s purple">${esc(t('r_fw_event'))}</span>` : '');
+    rows.push(`<button type="button" class="fw-variant-card${isMatch ? ' highlight' : ''}${isSel ? ' selected' : ''}" data-action="pick-restore-variant" data-variant="${esc(v.id)}" ${busy ? 'disabled' : ''}>
+      <span class="fw-variant-body"><span class="fw-variant-head"><b>${esc(t(v.title))}</b>${badge}</span><small>${esc(t(v.sub))}</small></span>
+      <span class="fw-variant-mark">${isSel ? '✓' : ''}</span></button>`);
+  }
+  const snHint = S.restore.checkingSn
+    ? `<p class="hint mt6">${esc(t('r_fw_sn_checking'))}</p>`
+    : (matched && S.restore.matchedSn ? `<p class="hint mt6">${esc(t('r_fw_sn_hit', S.restore.matchedSn))}</p>` : '');
+  return `<div class="mt10">
+    <div class="fw-sn-row">
+      <label class="pp-field"><span>${esc(t('r_fw_sn_label'))}</span>
+        <div class="fw-sn-input-row">
+          <input class="field" id="restore-sn-input" value="${esc(S.restore.sn || '')}" placeholder="${esc(t('r_fw_sn_ph'))}" spellcheck="false" ${busy ? 'disabled' : ''}>
+          <button type="button" class="btn small" data-action="lookup-restore-sn" ${busy ? 'disabled' : ''}>${esc(t('r_fw_sn_btn'))}</button>
+        </div>
+      </label>
+    </div>
+    ${snHint}
+    <p class="fw-variant-label mt10"><b>${esc(t('r_fw_choose'))}</b></p>
+    <div class="fw-variant-list">${rows.join('')}</div>
+  </div>`;
+}
+
 /** The backup and factory restore pages (sub-pages of Device). */
 function renderToolJob(which) {
   const st = S.server;
   const r = st.restore || {};
   const busy = st.flash.active;
+  if (which === 'restore' && !S.restore.autoSnTried) {
+    S.restore.autoSnTried = true;
+    const known = knownDevices();
+    const firstSn = known.length ? extractSn12(known[0].mac) : '';
+    if (firstSn && !S.restore.sn) {
+      lookupRestoreSn(firstSn, true);
+    }
+  }
   const main = which === 'backup'
     ? `<section class="panel"><h2>${t('backup_title')}</h2><p>${t('backup_lead')}</p><div id="backup-main">${backupMain()}</div></section>`
     : `<section class="panel"><h2>${t('restore_title')}</h2><p>${t('restore_lead')}</p><div id="restore-main">${restoreMain()}</div></section>`;
@@ -194,14 +316,7 @@ function renderToolJob(which) {
     <section class="panel">
       <h2>${t('r_options')}</h2><p>${t('r_safety')}</p>
       <dl class="kv"><dt>${t('r_backup_dir')}</dt><dd class="ellipsis" title="${esc(r.backupDir || '')}">${esc(r.backupDir || '—')}</dd>${which === 'restore' ? `<dt>${t('r_fw')}</dt><dd>${esc(t('r_fw_online', r.firmware || ''))}</dd>` : ''}</dl>
-      ${which === 'restore' ? `<label class="pp-field mt10"><span>${t('r_fw')}</span><select class="field" id="restore-variant" ${busy ? 'disabled' : ''}>${[
-        ['', t('r_fw_auto')],
-        ['ai-passport-default', t('r_fw_standard_cn')],
-        ['ai-passport-default-intl', t('r_fw_standard_intl')],
-        ['ai-passport-motion-cn', t('r_fw_motion_cn')],
-        ['ai-passport-motion-intl', t('r_fw_motion_intl')],
-        ['trae-default', t('r_fw_trae')],
-      ].map(([v, label]) => `<option value="${v}" ${(S.restore.variant || '') === v ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>` : ''}
+      ${which === 'restore' ? renderRestoreVariantPicker(busy) : ''}
       ${st.native ? '' : `<div class="folder mt10">${ICON.folder}<input id="backup-input" value="${esc(r.backupDir || '')}" spellcheck="false"></div>`}
       ${which === 'restore' ? `<label class="check mt10"><input type="checkbox" id="restore-full" ${S.restore.full ? 'checked' : ''} ${busy ? 'disabled' : ''}> ${t('r_full')}</label>` : ''}
       <div class="buttons">
