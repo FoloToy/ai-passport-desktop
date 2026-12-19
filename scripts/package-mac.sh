@@ -25,6 +25,7 @@ case "$edition" in
     exe=ai-passport
     bundle_id=com.folotoy.ai-passport
     dev_region=zh_CN
+    copyright='Copyright © 2026 Shanghai SiliconPear Technology Co., Ltd.'
     ;;
   global)
     app_name='AI Passport Global'
@@ -32,6 +33,7 @@ case "$edition" in
     exe=ai-passport-global
     bundle_id=com.folotoy.ai-passport.global
     dev_region=en
+    copyright='Copyright © 2026 SiliconPear Technology (Hong Kong) Limited'
     ;;
   *)
     echo "EDITION must be cn or global (got: $edition)" >&2; exit 1 ;;
@@ -122,7 +124,7 @@ package() {
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSHumanReadableCopyright</key><string>FoloToy</string>
+<key>NSHumanReadableCopyright</key><string>$copyright</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>用蓝牙连接附近的 AI Passport：无线安装玩法、配置 Wi-Fi、编辑通行证。Bluetooth connects to nearby AI Passports to install apps wirelessly, set up Wi-Fi and edit the passport.</string>
 </dict></plist>
 PLIST

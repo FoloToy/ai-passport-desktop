@@ -75,7 +75,7 @@ const I18N = {
     never: '从未更新', plays_ready: '已下载固件', check_update: '检查更新', checking: '正在检查…',
     up_to_date: '已是最新', status: '状态', complete: '完整', incomplete: '未完成',
     s_language: '语言', lang_auto: '跟随系统', s_about: '关于', version: '版本', worker: '刷机组件',
-    worker_ok: '已就绪', worker_missing: '缺失（请使用完整安装包）', source: '数据来源',
+    worker_ok: '已就绪', worker_missing: '缺失（请使用完整安装包）', source: '数据来源', operator: '运营主体',
     move_q: '要把现有的玩法一起迁移到新目录吗？', move_yes: '迁移现有玩法', move_no: '只切换目录',
     move_no_sub: '新目录中没有玩法时，需要重新下载。',
     dir_changed: '玩法目录已更改', saved: '已保存',
@@ -186,7 +186,7 @@ const I18N = {
     never: 'Never', plays_ready: 'Cached firmware', check_update: 'Check library updates', checking: 'Checking…',
     up_to_date: 'Up to date', status: 'Status', complete: 'Complete', incomplete: 'Incomplete',
     s_language: 'Language', lang_auto: 'System', s_about: 'About', version: 'Version', worker: 'Flasher',
-    worker_ok: 'Ready', worker_missing: 'Missing', source: 'Source',
+    worker_ok: 'Ready', worker_missing: 'Missing', source: 'Source', operator: 'Operator',
     move_q: 'Move existing plays to the new folder?', move_yes: 'Move plays', move_no: 'Switch folder only',
     move_no_sub: 'If the new folder is empty, sync again to download plays.',
     dir_changed: 'Library folder updated', saved: 'Saved',
@@ -1228,10 +1228,19 @@ function renderSettings() {
         <dt>${t('version')}</dt><dd class="version-tap" data-action="version-tap">${esc(st.version)}</dd>
         <dt>${t('worker')}</dt><dd>${st.worker ? t('worker_ok') : t('worker_missing')}</dd>
         <dt>${t('source')}</dt><dd>${esc((st.origin || 'https://ai-passport.folotoy.cn').replace(/^https?:\/\//, ''))}</dd>
+        <dt>${t('operator')}</dt><dd>${esc(operatorName(st.origin))}</dd>
       </dl>
       ${appUpdateBlock()}
     </section>
   </div>`;
+}
+
+function operatorName(origin) {
+  const isGlobal = String(origin || '').includes('folotoy.com');
+  if (isGlobal) {
+    return lang === 'en' ? 'SiliconPear Technology (Hong Kong) Limited' : '喜梨科技香港有限公司';
+  }
+  return lang === 'en' ? 'Shanghai SiliconPear Technology Co., Ltd.' : '上海喜梨信息科技有限公司';
 }
 
 async function checkAppUpdate(silent = false) {
