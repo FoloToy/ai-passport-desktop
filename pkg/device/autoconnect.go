@@ -127,7 +127,7 @@ func (j *restoreJob) autoConnect() (Device, error) {
 		}
 		time.Sleep(j.interval)
 	}
-	msg := fmt.Sprintf("No device was caught within %d s. Close any serial monitor, then hold BOOT while plugging in USB.", int(j.timeout.Seconds()))
+	msg := fmt.Sprintf("No device was caught within %d s. Make sure it is powered on, close any serial monitor, and replug the USB data cable.", int(j.timeout.Seconds()))
 	if lastError != "" {
 		msg += " Last error: " + lastError
 	}
