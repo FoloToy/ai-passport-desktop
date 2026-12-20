@@ -465,7 +465,7 @@ function renderMe() {
   const tile = (k, icon, tone) => `<a class="me-tile" href="#/me/${k}" ${u ? '' : 'data-action="login"'}><span class="icon-badge ${tone}">${icon}</span><b>${t('me_' + k)}</b></a>`;
   const grid = `<div class="me-grid">${tile('mine', ICON.apps, 'green')}${tile('fav', ICON.star, 'purple')}${tile('likes', ICON.heartLg, 'red')}${tile('history', ICON.history, 'cyan')}</div>`;
   const messagesCard = `<section class="panel list-card">
-    <a class="list-row" href="#/me/messages" ${u ? '' : 'data-action="login"'}><span class="icon-badge cyan sm">${ICON.mail}</span><span><b>${t('me_messages')}</b></span>${C.unread ? `<span class="badge">${C.unread}</span>` : ''}<i>›</i></a>
+    <a class="list-row" href="#/me/messages" ${u ? '' : 'data-action="login"'}><span class="icon-badge cyan sm">${ICON.mail}</span><span><b>${t('me_messages')}</b></span>${C.unread ? `<span class="unread-badge">${C.unread}</span>` : ''}<i>›</i></a>
   </section>`;
   const tl = lang === 'en' ? 'terms-en' : 'terms', pl = lang === 'en' ? 'privacy-en' : 'privacy';
   const au = S.appUpdate;

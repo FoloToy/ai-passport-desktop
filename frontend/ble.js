@@ -894,7 +894,7 @@ function passPreview(pass) {
   const d = pass.draft;
   if (pass.showFull && d.fullUrl) return `<div class="pp-screen full"><img src="${d.fullUrl}" alt=""></div>`;
   const avatar = isTrae() ? `/passport/trae-avatars/${d.trae}.png` : d.avatarUrl;
-  return `<div class="pp-screen card">
+  return `<div class="pp-screen pp-card">
     <div class="pp-avatar">${avatar ? `<img src="${esc(avatar)}" alt="">` : ''}</div>
     <div class="pp-text"><b>${esc(d.name)}</b>${isTrae() ? '' : `<span>${esc(d.title)}</span><p>${esc(d.intro)}</p>`}</div>
     <small>AI PASSPORT</small></div>`;
@@ -1003,9 +1003,9 @@ function cropBody() {
   const cr = BL.crop;
   if (!cr) return '';
   const [w, h] = CROP_SIZE[cr.kind];
-  const k = cr.kind === 'avatar' ? 2 : 1.25;
+  const sizeClass = cr.kind === 'avatar' ? 'crop-avatar' : 'crop-full';
   return `<p class="m-sub">${t('pp_crop_hint')}</p>
-    <div class="crop-wrap"><canvas id="crop-canvas" width="${w * 2}" height="${h * 2}" style="width:${w * k}px;height:${h * k}px"></canvas></div>
+    <div class="crop-wrap"><canvas id="crop-canvas" class="${sizeClass}" width="${w * 2}" height="${h * 2}"></canvas></div>
     <label class="pp-field mt10"><span>${t('pp_zoom')}</span><input type="range" id="crop-zoom" min="1" max="4" step="0.01" value="${cr.scale}"></label>
     <div class="modal-foot inline"><button class="btn" data-action="close-modal">${t('cancel')}</button><button class="btn primary" data-action="crop-use">${t('pp_use')}</button></div>`;
 }

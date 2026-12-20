@@ -126,3 +126,47 @@ test('operatorName matches Mainland China and Overseas legal entities in zh and 
   assert.equal(ctxZh.operatorName('https://ai-passport.folotoy.com'), '喜梨科技香港有限公司');
   assert.equal(ctxEn.operatorName('https://ai-passport.folotoy.com'), 'SiliconPear Technology (Hong Kong) Limited');
 });
+
+test('CSS hygiene, badge contrast, pp-card isolation, 3:4 thumbnails, and CSP compliance', () => {
+  const css = fs.readFileSync(new URL('../app.css', import.meta.url), 'utf8');
+  const community = fs.readFileSync(new URL('../community.js', import.meta.url), 'utf8');
+  const ble = fs.readFileSync(new URL('../ble.js', import.meta.url), 'utf8');
+  const tools = fs.readFileSync(new URL('../tools.js', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+
+  // 1. No duplicate .badge collision; unread notifications use .unread-badge
+  const badgeBlocks = css.match(/^\.badge\s*\{[^}]*\}/gm) || [];
+  assert.equal(badgeBlocks.length, 1, 'exactly one standalone .badge rule');
+  assert.match(badgeBlocks[0], /color:\s*#ffffff\b/i);
+  assert.match(badgeBlocks[0], /rgba\(0,\s*0,\s*0,\s*0\.68\)/);
+  assert.match(css, /^\.unread-badge\s*\{[^}]*background:\s*var\(--red\)/m);
+  assert.match(community, /class="unread-badge"/);
+  assert.doesNotMatch(community, /class="badge"/);
+  assert.match(css, /\.feature-media \.badge\.motion-badge\s*\{[^}]*color:\s*#7dd3fc\b/i);
+
+  // 2. Passport screen preview uses pp-card instead of colliding with .card:hover
+  assert.match(ble, /class="pp-screen pp-card"/);
+  assert.doesNotMatch(ble, /class="pp-screen card"/);
+  assert.match(css, /\.pp-screen\.pp-card\s*\{/);
+  assert.doesNotMatch(css, /\.pp-screen\.card\b/);
+
+  // 3. Gallery overlay buttons and counters use explicit #ffffff text
+  assert.match(css, /\.gallery-main \.round\s*\{[^}]*color:\s*#ffffff\b/i);
+  assert.match(css, /\.gallery-count\s*\{[^}]*color:\s*#ffffff\b/i);
+
+  // 4. .me-item thumbnails use 3:4 portrait aspect ratio (48x64) and var(--panel-3)
+  assert.match(css, /\.me-item img,\s*\.me-item > span\s*\{[^}]*width:\s*48px;[^}]*height:\s*64px;[^}]*background:\s*var\(--panel-3\)/);
+
+  // 5. Contrast, standalone .hint, defined CSS tokens, no duplicate non-media selectors, no inline style= (CSP)
+  assert.match(css, /--muted-2:\s*#848b93;/i);
+  assert.match(css, /^\.hint\s*\{[^}]*color:\s*var\(--muted\)/m);
+  assert.doesNotMatch(css, /var\(--surface\b/);
+  for (const sel of ['.btn.wide', '.check', '.me-head', '.pill-s.purple']) {
+    const escaped = sel.replace(/\./g, '\\.');
+    const matches = css.match(new RegExp(`^${escaped}\\s*\\{`, 'gm')) || [];
+    assert.equal(matches.length, 1, `selector ${sel} must not be duplicated`);
+  }
+  for (const [name, content] of [['index.html', html], ['app.js', source], ['community.js', community], ['tools.js', tools], ['ble.js', ble]]) {
+    assert.doesNotMatch(content, /\bstyle="/, `${name} must not contain inline style="..." attributes (CSP style-src 'self')`);
+  }
+});
