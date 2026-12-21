@@ -60,7 +60,7 @@ test('Motion detection, device filter, cards, and canonical DeviceIcon SVG', () 
   assert.doesNotMatch(fallbackCard, /chip cyan/);
 });
 
-test('Top navigation has strictly 3 Android-style tabs with icons (Device, Plays, Me)', () => {
+test('Top navigation has 3 main tabs with Search button between Plays and Me', () => {
   let navHtml = '';
   let route = { name: 'library' };
   const ctx = vm.createContext({
@@ -68,17 +68,19 @@ test('Top navigation has strictly 3 Android-style tabs with icons (Device, Plays
     parseRoute: () => route,
     libraryHash: () => '#/',
     renderTopRight: () => {},
-    t: k => ({ nav_device: '设备', nav_plays: '玩法', nav_me: '我的' }[k] || k),
-    S: { appUpdate: { data: { available: true } } },
+    esc: v => String(v ?? ''),
+    t: k => ({ nav_device: '设备', nav_plays: '玩法', nav_search: '搜索', nav_me: '我的' }[k] || k),
+    S: { appUpdate: { data: { available: true } }, view: { q: '' }, modal: null },
   });
   vm.runInContext(extract('deviceIconSvg'), ctx);
   vm.runInContext(extract('playsIconSvg'), ctx);
   vm.runInContext(extract('meIconSvg'), ctx);
+  vm.runInContext(extract('searchIconSvg'), ctx);
   vm.runInContext(extract('renderTop'), ctx);
 
   ctx.renderTop();
   const links = navHtml.match(/<a\b[^>]*>[\s\S]*?<\/a>/g) || [];
-  assert.equal(links.length, 3, 'exactly 3 top nav tabs');
+  assert.equal(links.length, 3, 'exactly 3 top nav tab links');
   assert.match(links[0], /href="#\/device"/);
   assert.match(links[0], /class="device-icon"/);
   assert.match(links[0], /<span>设备<\/span>/);
@@ -90,6 +92,10 @@ test('Top navigation has strictly 3 Android-style tabs with icons (Device, Plays
   assert.match(links[2], /<span>我的<\/span>/);
   assert.match(links[2], /class="nav-dot"/);
   assert.doesNotMatch(navHtml, /href="#\/tools"/);
+  const playsIdx = navHtml.indexOf('<span>玩法</span>');
+  const searchIdx = navHtml.indexOf('data-action="open-search"');
+  const meIdx = navHtml.indexOf('<span>我的</span>');
+  assert.ok(playsIdx >= 0 && searchIdx > playsIdx && meIdx > searchIdx, 'search button sits between Plays and Me');
 
   // Tools sub-routes keep the Device tab active
   route = { name: 'tools', tool: 'restore' };
