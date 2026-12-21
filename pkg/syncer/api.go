@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/FoloToy/ai-passport-desktop/pkg/library"
@@ -169,7 +170,20 @@ func NewClient(origin, version string) *Client {
 	}
 }
 
-// absolute resolves a server-relative path against the origin; absolute URLs on other hosts are refused.
+// trustedCDNHost reports whether host is an official FoloToy CDN subdomain matching originHost.
+func trustedCDNHost(originHost, targetHost string) bool {
+	originHost = strings.ToLower(originHost)
+	targetHost = strings.ToLower(targetHost)
+	for _, root := range []string{"folotoy.cn", "folotoy.com"} {
+		if (originHost == root || strings.HasSuffix(originHost, "."+root)) &&
+			(targetHost == root || strings.HasSuffix(targetHost, "."+root)) {
+			return true
+		}
+	}
+	return false
+}
+
+// absolute resolves a server-relative path against the origin; absolute URLs on untrusted hosts are refused.
 func (c *Client) absolute(ref string) (string, error) {
 	base, err := url.Parse(c.Origin)
 	if err != nil {
@@ -179,7 +193,9 @@ func (c *Client) absolute(ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if u.Host != base.Host || u.Scheme != base.Scheme {
+	sameHost := strings.EqualFold(u.Host, base.Host) && u.Scheme == base.Scheme
+	trustedCDN := u.Scheme == "https" && trustedCDNHost(base.Hostname(), u.Hostname())
+	if !sameHost && !trustedCDN {
 		return "", fmt.Errorf("refusing off-site URL %q", ref)
 	}
 	return u.String(), nil

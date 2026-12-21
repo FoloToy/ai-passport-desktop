@@ -307,17 +307,10 @@ func dirExists(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-// Play finds a play by slug in either the offline index or the cached online catalog.
+// Play finds a play by slug in the cached online catalog first, falling back to the offline index.
 func (c *Core) Play(slug string) (*library.Play, error) {
 	if !library.ValidSlug(slug) {
 		return nil, errors.New("invalid play")
-	}
-	if idx, _, err := c.Index(); err == nil {
-		for i := range idx.Plays {
-			if idx.Plays[i].Slug == slug {
-				return &idx.Plays[i], nil
-			}
-		}
 	}
 	c.mu.Lock()
 	online := c.onlineIndex
@@ -326,6 +319,13 @@ func (c *Core) Play(slug string) (*library.Play, error) {
 		for i := range online.Plays {
 			if online.Plays[i].Slug == slug {
 				return &online.Plays[i], nil
+			}
+		}
+	}
+	if idx, _, err := c.Index(); err == nil {
+		for i := range idx.Plays {
+			if idx.Plays[i].Slug == slug {
+				return &idx.Plays[i], nil
 			}
 		}
 	}

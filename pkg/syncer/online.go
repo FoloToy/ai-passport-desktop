@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -157,6 +158,12 @@ func (m *Manager) FetchOnlineIndex(ctx context.Context, lib library.Library) (*l
 			slugDir = lib.PlayDir(p.Slug)
 			if mf := readMeta(lib, p.Slug); mf != nil {
 				local = mf.Local
+				// In online mode, only mark cached firmware Ready when it matches the live revision/SHA-256.
+				if p.Firmware != nil && local.SHA256 != "" &&
+					(!strings.EqualFold(local.SHA256, p.Firmware.SHA256) || local.FirmwareSize != p.Firmware.Size) {
+					local.SHA256 = ""
+					local.FirmwareSize = 0
+				}
 			}
 		}
 		play := normalize(p, local, slugDir, m.Client.Origin)
