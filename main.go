@@ -81,6 +81,8 @@ func main() {
 	} else {
 		log.Print("account: ", err)
 	}
+	server.InitTelemetry()
+	defer server.CloseTelemetry()
 	bridge := ble.New(newRadio())
 	defer bridge.Close()
 	server.BLE = bridge

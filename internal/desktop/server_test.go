@@ -1,12 +1,16 @@
 package desktop
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +18,7 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/device"
 	"github.com/FoloToy/ai-passport-desktop/pkg/factory"
 	"github.com/FoloToy/ai-passport-desktop/pkg/flasher"
+	"github.com/FoloToy/ai-passport-desktop/pkg/library"
 	"github.com/FoloToy/ai-passport-desktop/pkg/settings"
 	"github.com/FoloToy/ai-passport-desktop/pkg/syncer"
 )
@@ -230,5 +235,94 @@ func TestRegionSwitchAndCSP(t *testing.T) {
 	w = do(s, "POST", "/api/settings", s.Token, `{"origin":"https://evil.example"}`)
 	if w.Code == 200 {
 		t.Fatal("disallowed origin must be rejected")
+	}
+}
+
+func TestTelemetryEndpointReportsWithAuthOrAnonymous(t *testing.T) {
+	var mu sync.Mutex
+	var gotAuth []string
+	var gotClient []string
+	var gotEvents []map[string]any
+
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/session":
+			_, _ = w.Write([]byte(`{"csrfToken":"tok"}`))
+		case "/api/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "passport_session", Value: "sess_abc", Path: "/"})
+			_, _ = w.Write([]byte(`{"user":{"id":1}}`))
+		case "/api/install-events/config":
+			_, _ = w.Write([]byte(`{"ok":true,"enabled":true,"schemaVersion":1,"maxBatch":40}`))
+		case "/api/install-events":
+			b, _ := io.ReadAll(r.Body)
+			var payload struct {
+				Events []map[string]any `json:"events"`
+			}
+			_ = json.Unmarshal(b, &payload)
+			mu.Lock()
+			gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+			gotClient = append(gotClient, r.Header.Get("X-AI-Passport-Client"))
+			gotEvents = append(gotEvents, payload.Events...)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"accepted":1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer site.Close()
+
+	s, libDir := newServer(t)
+	s.Version = "0.10.9"
+	s.StateDir = t.TempDir()
+	lib := library.Library{Root: libDir}
+	if err := lib.SaveIndex(&library.Index{
+		Version: library.IndexVersion,
+		Plays:   []library.Play{{ID: 55, Slug: "ota-play", Source: "community"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	acct, err := account.New(site.URL, "test", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Account = acct
+	s.InitTelemetry()
+	defer s.CloseTelemetry()
+
+	// Unauthenticated local request must be rejected by X-Plays-Token.
+	if w := do(s, "POST", "/api/telemetry/install-event", "", `{}`); w.Code != http.StatusForbidden {
+		t.Fatalf("missing token: %d", w.Code)
+	}
+
+	// Anonymous wireless install event -> Authorization header omitted.
+	body1 := `{"attemptId":"att_desktop_ota_0001","slug":"ota-play","entrySurface":"desktop_library","connectionType":"ota","eventType":"flash_verified","deviceMac":"AA:BB:CC:11:22:33","durationMs":3210}`
+	if w := do(s, "POST", "/api/telemetry/install-event", s.Token, body1); w.Code != 200 {
+		t.Fatalf("telemetry post 1: %d %s", w.Code, w.Body.String())
+	}
+	s.Telemetry.Flush(context.Background())
+
+	// Sign in, then report another event -> Authorization: Bearer sess_abc attached.
+	if _, err := acct.Do(context.Background(), "POST", "/api/auth/login", "", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	body2 := `{"attemptId":"att_desktop_ota_0001","slug":"ota-play","entrySurface":"desktop_library","connectionType":"ota","eventType":"install_succeeded","deviceMac":"AA:BB:CC:11:22:33"}`
+	if w := do(s, "POST", "/api/telemetry/install-event", s.Token, body2); w.Code != 200 {
+		t.Fatalf("telemetry post 2: %d %s", w.Code, w.Body.String())
+	}
+	s.Telemetry.Flush(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotEvents) != 2 {
+		t.Fatalf("got %d events, want 2: %+v", len(gotEvents), gotEvents)
+	}
+	if gotClient[0] != "desktop/0.10.9" || gotClient[1] != "desktop/0.10.9" {
+		t.Fatalf("X-AI-Passport-Client = %v", gotClient)
+	}
+	if gotAuth[0] != "" || gotAuth[1] != "Bearer sess_abc" {
+		t.Fatalf("Authorization headers = %v, want [\"\", \"Bearer sess_abc\"]", gotAuth)
+	}
+	if gotEvents[0]["deviceMac"] != "aabbcc112233" || gotEvents[0]["projectId"] != float64(55) {
+		t.Fatalf("event 0 mismatch: %+v", gotEvents[0])
 	}
 }

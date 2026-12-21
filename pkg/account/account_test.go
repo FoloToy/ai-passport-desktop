@@ -58,9 +58,15 @@ func TestLoginPersistsAcrossRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if tok := c.SessionToken(); tok != "" {
+		t.Fatalf("anonymous client should have empty SessionToken, got %q", tok)
+	}
 	r, err := c.Do(ctx, "POST", "/api/auth/login", "", []byte(`{"email":"a@b.c","password":"x"}`))
 	if err != nil || r.Status != 200 {
 		t.Fatalf("login: %v %+v", err, r)
+	}
+	if tok := c.SessionToken(); tok != "s1" {
+		t.Fatalf("SessionToken after login = %q, want s1", tok)
 	}
 	st, _ := os.Stat(filepath.Join(dir, "session.json"))
 	if st == nil {
@@ -72,12 +78,18 @@ func TestLoginPersistsAcrossRestarts(t *testing.T) {
 	}
 	// A new client (app restart) is still signed in.
 	c2, _ := New(srv.URL, "test", dir)
+	if tok := c2.SessionToken(); tok != "s1" {
+		t.Fatalf("SessionToken after restart = %q, want s1", tok)
+	}
 	r, err = c2.Do(ctx, "GET", "/api/me", "", nil)
 	if err != nil || string(r.Body) != `{"user":{"name":"tester"}}` {
 		t.Fatalf("me after restart: %v %s", err, r.Body)
 	}
 	if _, err := c2.Do(ctx, "POST", "/api/auth/logout", "", []byte(`{}`)); err != nil {
 		t.Fatal(err)
+	}
+	if tok := c2.SessionToken(); tok != "" {
+		t.Fatalf("SessionToken after logout = %q, want empty", tok)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "session.json")); !os.IsNotExist(err) {
 		t.Fatal("logout must forget the session")

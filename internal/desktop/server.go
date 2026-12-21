@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/FoloToy/ai-passport-desktop/frontend"
@@ -27,6 +28,7 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/flasher"
 	"github.com/FoloToy/ai-passport-desktop/pkg/settings"
 	"github.com/FoloToy/ai-passport-desktop/pkg/syncer"
+	"github.com/FoloToy/ai-passport-desktop/pkg/telemetry"
 )
 
 type Server struct {
@@ -44,11 +46,44 @@ type Server struct {
 
 	// Account forwards community requests (sign-in, likes, favorites, comments); nil disables them.
 	Account *account.Client
+	acctMu  sync.RWMutex
 
 	// BLE serves /api/ble/* (internal/ble); nil means this build has no Bluetooth.
 	BLE http.Handler
 
 	systemLanguage string
+}
+
+// InitTelemetry configures the non-blocking install-events tracker using the
+// server's active region origin, private state directory, and signed-in session.
+func (s *Server) InitTelemetry() {
+	if s.Telemetry != nil {
+		return
+	}
+	s.Telemetry = telemetry.New(telemetry.Config{
+		StateDir:   s.StateDir,
+		AppVersion: s.Version,
+		Origin:     s.origin,
+		Token: func() string {
+			if acct := s.account(); acct != nil {
+				return acct.SessionToken()
+			}
+			return ""
+		},
+	})
+}
+
+// CloseTelemetry flushes ready install events briefly and stops the background worker.
+func (s *Server) CloseTelemetry() {
+	if s.Telemetry != nil {
+		s.Telemetry.Close()
+	}
+}
+
+func (s *Server) account() *account.Client {
+	s.acctMu.RLock()
+	defer s.acctMu.RUnlock()
+	return s.Account
 }
 
 func New(version string, st *settings.Store, sm *syncer.Manager, fm *flasher.Manager, w device.Runner) *Server {
@@ -203,6 +238,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		if err := s.savePassport(in); err != nil {
 			fail(w, "other", err)
 			return
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	if r.URL.Path == "/api/telemetry/install-event" {
+		var in core.InstallEventReport
+		if err := json.NewDecoder(r.Body).Decode(&in); err == nil {
+			s.ReportInstallEvent(in)
 		}
 		reply(w, 200, map[string]bool{"ok": true})
 		return
@@ -412,7 +455,8 @@ func (s *Server) openWeb(slug string) error {
 // {"method":"PUT","path":"/api/me/follows/play/42","query":"","body":{...}}. The reply is
 // {"status":200,"data":<the site's JSON>}, so site errors reach the UI with their message.
 func (s *Server) community(w http.ResponseWriter, r *http.Request) {
-	if s.Account == nil {
+	acct := s.account()
+	if acct == nil {
 		fail(w, "network", errors.New("community account unavailable"))
 		return
 	}
@@ -441,7 +485,7 @@ func (s *Server) community(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	resp, err := s.Account.Do(ctx, req.Method, req.Path, req.Query, body)
+	resp, err := acct.Do(ctx, req.Method, req.Path, req.Query, body)
 	if err != nil {
 		fail(w, "network", err)
 		return
@@ -455,8 +499,8 @@ func (s *Server) community(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) origin() string {
-	if s.Account != nil && s.Account.Origin != "" {
-		return s.Account.Origin
+	if acct := s.account(); acct != nil && acct.Origin != "" {
+		return acct.Origin
 	}
 	if s.Sync != nil && s.Sync.Client != nil && s.Sync.Client.Origin != "" {
 		return s.Sync.Client.Origin
@@ -475,11 +519,13 @@ func (s *Server) switchOrigin(origin string) error {
 			acctDir = filepath.Join(s.StateDir, "global")
 		}
 		ua := "AIPassportPlays/" + s.Version + " (desktop)"
-		if s.Account != nil && s.Account.UserAgent != "" {
-			ua = s.Account.UserAgent
+		if prev := s.account(); prev != nil && prev.UserAgent != "" {
+			ua = prev.UserAgent
 		}
 		if acct, err := account.New(effective, ua, acctDir); err == nil {
+			s.acctMu.Lock()
 			s.Account = acct
+			s.acctMu.Unlock()
 		}
 	}
 	return nil
@@ -494,10 +540,11 @@ var sitePages = map[string]string{
 
 func (s *Server) openSite(target string) error {
 	p, ok := sitePages[target]
-	if s.OpenURL == nil || !ok || s.Account == nil {
+	acct := s.account()
+	if s.OpenURL == nil || !ok || acct == nil {
 		return errors.New("not available")
 	}
-	return s.OpenURL(s.Account.Origin + p)
+	return s.OpenURL(acct.Origin + p)
 }
 
 // readImage reads a picture the user picked; the page decodes and crops it.

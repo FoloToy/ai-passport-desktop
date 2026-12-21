@@ -216,7 +216,7 @@ export class RecoveryClient {
    */
   async install(url, size, sha256, appOffset, onProgress = () => {}, hints = null) {
     const current = await this.refreshStatus();
-    if (![State.WIFI_READY, State.READY, State.ERROR].includes(current.state)) throw new BleError(tr('设备还没有连上 Wi-Fi', "The device isn't connected to Wi-Fi yet"));
+    if (![State.WIFI_READY, State.READY, State.ERROR].includes(current.state)) throw new BleError(tr('设备还没有连上 Wi-Fi', "The device isn't connected to Wi-Fi yet"), 'wifi_not_ready');
     let started = false, outcome = null;
     const off = this.onStatus(s => {
       if (s.state === State.DOWNLOADING) { started = true; onProgress(s.percent); }
@@ -237,13 +237,14 @@ export class RecoveryClient {
       const deadline = Date.now() + 10 * 60000;
       while (!outcome) {
         if (!this.conn.connected) { outcome = started ? 'ok' : 'disconnected'; break; }
-        if (Date.now() > deadline) throw new BleError(tr('等待设备安装超时', 'Timed out waiting for the device to install'));
+        if (Date.now() > deadline) throw new BleError(tr('等待设备安装超时', 'Timed out waiting for the device to install'), 'timeout');
         await sleep(200);
       }
     } finally { off(); }
     if (outcome === 'ok') { onProgress(100); return; }
-    if (outcome === 'disconnected') throw new BleError(tr('蓝牙连接已断开，安装没有开始', "Bluetooth disconnected. The install didn't start."));
-    throw new BleError(installError(Number(outcome.split(':')[1]) || 4));
+    if (outcome === 'disconnected') throw new BleError(tr('蓝牙连接已断开，安装没有开始', "Bluetooth disconnected. The install didn't start."), 'disconnected');
+    const errCode = Number(outcome.split(':')[1]) || 4;
+    throw new BleError(installError(errCode), 'ota_error_' + errCode);
   }
 
   /** Leaves installer mode; the device boots its installed play. */

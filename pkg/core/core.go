@@ -22,6 +22,7 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/library"
 	"github.com/FoloToy/ai-passport-desktop/pkg/settings"
 	"github.com/FoloToy/ai-passport-desktop/pkg/syncer"
+	"github.com/FoloToy/ai-passport-desktop/pkg/telemetry"
 )
 
 // Error carries a stable code the UI translates (err_<code> in the desktop UI).
@@ -50,6 +51,8 @@ type Core struct {
 	Sync     *syncer.Manager
 	Flash    *flasher.Manager
 	Runner   device.Runner
+	// Telemetry reports non-blocking firmware install & restore lifecycle events (optional).
+	Telemetry *telemetry.Tracker
 	// StateDir is the private app folder; the factory firmware is unpacked under it.
 	StateDir string
 
@@ -353,7 +356,8 @@ func (c *Core) StartFlash(slug, port string) error {
 	if c.Sync.Running() && c.Sync.Snapshot().Kind == "move" {
 		return fail("busy", errors.New("library is being moved"))
 	}
-	if _, err := c.Play(slug); err != nil {
+	play, err := c.Play(slug)
+	if err != nil {
 		return fail("not_found", err)
 	}
 	lib := c.EffectiveLibrary()
@@ -365,7 +369,7 @@ func (c *Core) StartFlash(slug, port string) error {
 		return fail("port", errors.New("choose a serial port"))
 	}
 	job := flasher.Job{Slug: slug, Port: port, Image: lib.FirmwarePath(slug), SHA256: sha, Size: size, Baud: 460800,
-		BackupDir: c.Settings.Get().Backups()}
+		BackupDir: c.Settings.Get().Backups(), Observer: c.playFlashObserver(play)}
 	if err := c.Flash.Start(job); err != nil {
 		return fail("busy", err)
 	}
@@ -400,6 +404,7 @@ func (c *Core) StartRestoreVariant(fullBackup bool, variant string) error {
 		Variant:      variant,
 		BackupDir:    c.Settings.Get().Backups(),
 		FullBackup:   fullBackup,
+		Observer:     c.restoreObserver(),
 	}
 	if err := os.MkdirAll(job.BackupDir, 0o755); err != nil {
 		return fail("backup_dir", err)
