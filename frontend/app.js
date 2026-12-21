@@ -12,7 +12,13 @@ const I18N = {
     sidebar_title: '玩法分类', all_plays: '全部玩法', topics: '专题',
     hero_title: '玩法社区', hero_count: '款玩法', hero_sub: '把喜欢的创意，写进你的 AI Passport',
     featured_kicker: 'Curated by AI Passport', featured: '官方精选', featured_badge: '官方精选',
-    tab_all: '全部玩法', search_ph: '搜索玩法名字、简介或作者…',
+    tab_all: '全部玩法', search_ph: '搜索玩法、场景或创作者…',
+    nav_search: '搜索',
+    hs_recent: '最近搜索', hs_clear: '清空', hs_hot: '热门搜索', hs_hot_sub: '大家都在搜',
+    hs_rec: '热门玩法推荐', hs_tab_hot: '热门排行', hs_tab_picks: '编辑精选', hs_all: '全部 →',
+    hs_topic: '专区', hs_play: '去玩', hs_matching: '匹配玩法',
+    hs_view_all: '查看全部搜索结果：', hs_empty: q => `没有找到包含「${q}」的玩法，试试按回车查看全部或选择下方热搜`,
+    hs_active: q => `搜索「${q}」`, hs_clear_filter: '清除',
     sort_newest: '最新', sort_downloads: '下载', sort_hearts: '点赞', sort_comments: '讨论',
     dev_filter_all: '全部机型', dev_filter_motion: '体感版', dev_filter_standard: '标准版',
     motion_badge: 'MOTION', motion_only: '体感版专属',
@@ -127,7 +133,13 @@ const I18N = {
     sidebar_title: 'Categories', all_plays: 'All Apps', topics: 'Collections',
     hero_title: 'Plays', hero_count: 'plays', hero_sub: 'Flash ideas you love onto your AI Passport',
     featured_kicker: 'Curated by AI Passport', featured: 'Official Picks', featured_badge: 'Official Pick',
-    tab_all: 'All Apps', search_ph: 'Search apps, descriptions, or creators…',
+    tab_all: 'All Apps', search_ph: 'Search apps, scenes, or creators…',
+    nav_search: 'Search',
+    hs_recent: 'Recent searches', hs_clear: 'Clear', hs_hot: 'Trending searches', hs_hot_sub: 'Popular now',
+    hs_rec: 'Popular plays', hs_tab_hot: 'Top', hs_tab_picks: 'Picks', hs_all: 'All →',
+    hs_topic: 'Topic', hs_play: 'Play', hs_matching: 'Matching plays',
+    hs_view_all: 'Search all plays for:', hs_empty: q => `No direct matches for "${q}". Press Enter or pick a trending topic below.`,
+    hs_active: q => `Search "${q}"`, hs_clear_filter: 'Clear',
     sort_newest: 'Latest', sort_downloads: 'Downloads', sort_hearts: 'Likes', sort_comments: 'Discussed',
     dev_filter_all: 'All models', dev_filter_motion: 'Motion', dev_filter_standard: 'Standard',
     motion_badge: 'MOTION', motion_only: 'Motion Only',
@@ -337,6 +349,10 @@ function meIconSvg(size = 18, selected = false) {
     + '<circle cx="12" cy="8" r="3.8"/><path d="M4.8 19.8c.5-3.4 3.4-5.5 7.2-5.5s6.7 2.1 7.2 5.5"/></svg>';
 }
 
+function searchIconSvg(size = 16) {
+  return `<svg class="nav-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>`;
+}
+
 /* ---------------- API ---------------- */
 async function api(path, body) {
   const opt = { headers: { 'X-Plays-Token': TOKEN } };
@@ -381,7 +397,8 @@ const S = {
   view: { cat: 'all', tab: 'all', device: 'all', q: '', sort: 'newest' },
   limit: 60,
   detail: { slug: null, img: 0, tab: 'intro' },
-  modal: null, // 'sync' | 'flash' | 'move'
+  search: { q: '', tab: 'hot' },
+  modal: null, // 'sync' | 'flash' | 'move' | 'search'
   flash: { mode: 'play', slug: null, path: '', label: '', agree: false, ports: null, port: '', scanning: false, scanTimer: null },
   pendingDir: '',
   checking: false,
@@ -474,9 +491,12 @@ function renderTop() {
   const isPlays = r.name === 'library';
   const isMe = r.name === 'me' || r.name === 'settings';
   const hasUpdate = !!(S.appUpdate.data && S.appUpdate.data.available);
+  const searchOpen = S.modal === 'search';
+  const activeQ = (S.view && S.view.q || '').trim();
   $('#topnav').innerHTML = `
     <a href="#/device" class="${isDevice ? 'active' : ''}">${deviceIconSvg(18, isDevice)}<span>${t('nav_device')}</span></a>
     <a href="${libraryHash()}" class="${isPlays ? 'active' : ''}">${playsIconSvg(18, isPlays)}<span>${t('nav_plays')}</span></a>
+    <button type="button" class="nav-search${searchOpen || activeQ ? ' active' : ''}" data-action="open-search" aria-label="${esc(t('nav_search'))}">${searchIconSvg(16)}<span>${activeQ ? esc(activeQ) : t('nav_search')}</span>${activeQ ? '' : '<kbd class="nav-kbd">/</kbd>'}</button>
     <a href="#/me" class="${isMe ? 'active' : ''}">${meIconSvg(18, isMe)}<span>${t('nav_me')}</span>${hasUpdate ? '<span class="nav-dot"></span>' : ''}</a>`;
   renderTopRight();
 }
@@ -656,6 +676,9 @@ function renderLibrary() {
 
   const devFilter = `<div class="segmented device-filter">${['all', 'motion', 'standard'].map(k => `<button class="${(v.device || 'all') === k ? 'active' : ''}" data-action="device-filter" data-device="${k}">${t('dev_filter_' + k)}</button>`).join('')}</div>`;
   const refreshBtn = !st.library.hasIndex ? `<button class="btn ghost small" data-action="refresh-catalog" ${S.catalogLoading ? 'disabled' : ''}>↻ ${t('refresh_online')}</button>` : '';
+  const activeSearchChip = v.q.trim()
+    ? `<div class="active-search-pill"><button type="button" class="active-search-text" data-action="open-search">${ICON.search}<span>${esc(t('hs_active', v.q.trim()))}</span></button><button type="button" class="active-search-clear" data-action="clear-search-filter" aria-label="${esc(t('hs_clear_filter'))}">×</button></div>`
+    : '';
   return `<div class="library">${sidebar}<section class="content">
     ${banner}
     <div class="page-head"><div>
@@ -665,8 +688,8 @@ function renderLibrary() {
     ${showFeatured ? renderFeatured() : ''}
     ${tabs.length ? `<div class="tabs"><button class="${v.tab === 'all' ? 'active' : ''}" data-action="tab" data-tab="all">${t('tab_all')}</button>${tabs.map(x => `<button class="${v.tab === x.key ? 'active' : ''}" data-action="tab" data-tab="${esc(x.key)}">${esc(pick(x.name))}<small>${x.ids.length}</small></button>`).join('')}</div>` : ''}
     <div class="filters">
-      <label class="search">${ICON.search}<input id="search" type="search" value="${esc(v.q)}" placeholder="${esc(t('search_ph'))}" autocomplete="off"></label>
-      <div class="filter-right">${devFilter}<div class="segmented">${['newest', 'downloads', 'hearts', 'comments'].map(k => `<button class="${v.sort === k ? 'active' : ''}" data-action="sort" data-sort="${k}">${t('sort_' + k)}</button>`).join('')}</div></div>
+      <div class="filter-left">${activeSearchChip}${devFilter}</div>
+      <div class="filter-right"><div class="segmented">${['newest', 'downloads', 'hearts', 'comments'].map(k => `<button class="${v.sort === k ? 'active' : ''}" data-action="sort" data-sort="${k}">${t('sort_' + k)}</button>`).join('')}</div></div>
     </div>
     ${v.cat !== 'all' || v.tab !== 'all' || (v.device && v.device !== 'all') || v.q ? `<div class="result-line">${t('results', list.length)}</div>` : ''}
     <div id="grid-wrap">${renderGrid(list)}</div>
@@ -1108,9 +1131,200 @@ function moveBody() {
     <div class="modal-foot inline"><button class="btn ghost" data-action="close-modal">${t('cancel')}</button><button class="btn" data-action="set-dir" data-mode="switch">${t('move_no')}</button><button class="btn primary" data-action="set-dir" data-mode="move">${t('move_yes')}</button></div>`;
 }
 
+/* ---------------- topbar search popover (TapTap-style, matching web HeaderSearch) ---------------- */
+const RECENT_SEARCH_KEY = 'ai-passport-recent-searches';
+function loadRecentSearches() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(RECENT_SEARCH_KEY) || '[]');
+    return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()).slice(0, 8) : [];
+  } catch { return []; }
+}
+function saveRecentSearch(term) {
+  const clean = (term || '').trim();
+  if (!clean) return;
+  const next = [clean, ...loadRecentSearches().filter(x => x.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
+  try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+}
+function removeRecentSearch(term) {
+  const next = loadRecentSearches().filter(x => x !== term);
+  try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+}
+function clearRecentSearches() {
+  try { localStorage.removeItem(RECENT_SEARCH_KEY); } catch { /* ignore */ }
+}
+
+function conciseSearchKeyword(title) {
+  const cleaned = (title || '').split(/\s*[·—–|｜：:]\s*|\s+-\s+|(?<=[\u4e00-\u9fa5])-(?=[\u4e00-\u9fa5])/)[0].trim() || (title || '').trim();
+  if (lang === 'zh') {
+    const shortZh = cleaned.replace(/\s+\d+\s*款.*$/, '').trim();
+    if (shortZh.length <= 12) return shortZh;
+    const lead = (shortZh.split(/\s+/)[0] || '').trim();
+    if (/^[A-Za-z0-9._-]{3,}$/.test(lead)) return lead;
+    return shortZh.slice(0, 12).trim();
+  }
+  return cleaned.length > 24 ? cleaned.slice(0, 24).trim() : cleaned;
+}
+
+function hotSearchPlays() {
+  const plays = ((S.catalog && S.catalog.plays) || []).filter(p => !p.removed);
+  return plays.slice().sort((a, b) => (b.downloads * 2 + b.hearts * 3) - (a.downloads * 2 + a.hearts * 3) || b.id - a.id);
+}
+
+function hotSearchChips() {
+  const chips = [];
+  const seen = new Set();
+  for (const p of hotSearchPlays().slice(0, 24)) {
+    const kw = conciseSearchKeyword(pick(p.title));
+    const key = kw.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const rank = chips.length + 1;
+    chips.push({ kind: 'query', label: kw, value: kw, rank: rank <= 3 ? rank : 0 });
+    if (chips.length >= 6) break;
+  }
+  for (const tab of tabTopics()) {
+    const label = pick(tab.name).trim();
+    const key = label.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    chips.push({ kind: 'tab', label, value: tab.key, rank: 0 });
+    if (chips.length >= 9) break;
+  }
+  return chips;
+}
+
+function highlightMatch(title, query) {
+  const q = (query || '').trim();
+  if (!q) return esc(title);
+  const idx = title.toLowerCase().indexOf(q.toLowerCase());
+  if (idx < 0) return esc(title);
+  return esc(title.slice(0, idx)) + `<mark>${esc(title.slice(idx, idx + q.length))}</mark>` + esc(title.slice(idx + q.length));
+}
+
+function searchLiveMatches(query) {
+  const terms = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length || !S.catalog) return [];
+  const list = S.catalog.plays.filter(p => {
+    if (p.removed) return false;
+    const hay = [p.title.zh, p.title.en, p.description.zh, p.description.en, p.author.name, p.slug].join(' ').toLowerCase();
+    return terms.every(x => hay.includes(x));
+  });
+  const qLow = terms.join(' ');
+  list.sort((a, b) => {
+    const aT = pick(a.title).toLowerCase().includes(qLow) ? 1 : 0;
+    const bT = pick(b.title).toLowerCase().includes(qLow) ? 1 : 0;
+    if (aT !== bT) return bT - aT;
+    return (b.downloads - a.downloads) || (b.hearts - a.hearts);
+  });
+  return list.slice(0, 8);
+}
+
+function renderSearchPlayItem(p, rank, query) {
+  const title = pick(p.title);
+  const rankBadge = rank > 0 ? `<span class="hs-play-rank${rank <= 3 ? ` hs-play-rank-${rank}` : ''}">${rank}</span>` : '';
+  return `<button type="button" class="hs-play-card" data-action="search-open-play" data-slug="${esc(p.slug)}">
+    <span class="hs-play-thumb">${p.thumb || p.cover ? `<img src="${media(p.thumb || p.cover)}" alt="" loading="lazy">` : ''}${rankBadge}</span>
+    <span class="hs-play-info">
+      <span class="hs-play-name">${query ? highlightMatch(title, query) : esc(title)}</span>
+      <span class="hs-play-meta"><span class="hs-play-cat">${esc(categoryName(p.category))}</span><span>↓ ${fmtNum(p.downloads)}</span><span>♥ ${fmtNum(p.hearts)}</span></span>
+    </span>
+    <span class="hs-play-cta">${t('hs_play')}</span>
+  </button>`;
+}
+
+function renderSearchBody() {
+  const q = (S.search.q || '').trim();
+  const chips = hotSearchChips();
+  if (q) {
+    const matches = searchLiveMatches(q);
+    return `<div class="hs-section">
+      <div class="hs-head"><h3 class="hs-title"><span class="hs-icon">${searchIconSvg(14)}</span>${t('hs_matching')}</h3></div>
+      <div class="hs-results">
+        ${matches.map(p => renderSearchPlayItem(p, 0, q)).join('')}
+        ${!matches.length ? `<div class="hs-empty">${esc(t('hs_empty', q))}</div>` : ''}
+        <button type="button" class="hs-submit-row" data-action="search-submit">
+          <span class="hs-submit-main">${searchIconSvg(14)}<span>${t('hs_view_all')}</span><span class="hs-submit-q">「${esc(q)}」</span></span>
+          <kbd class="hs-kbd">↵</kbd>
+        </button>
+      </div>
+      ${!matches.length && chips.length ? `<div class="hs-section"><div class="hs-head"><h3 class="hs-title">${t('hs_hot')}</h3></div><div class="hs-chips">${chips.slice(0, 6).map(c => `<button type="button" class="hs-chip" data-action="${c.kind === 'tab' ? 'search-pick-tab' : 'search-pick-query'}" data-value="${esc(c.value)}"><span class="hs-chip-text">${esc(c.label)}</span></button>`).join('')}</div></div>` : ''}
+    </div>`;
+  }
+  const recent = loadRecentSearches();
+  const recentHtml = recent.length ? `<div class="hs-section">
+    <div class="hs-head"><h3 class="hs-title"><span class="hs-icon">${ICON.history}</span>${t('hs_recent')}</h3><button type="button" class="hs-clear-btn" data-action="search-clear-recent">${t('hs_clear')}</button></div>
+    <div class="hs-chips">${recent.map(term => `<span class="hs-chip-wrap"><button type="button" class="hs-chip" data-action="search-pick-query" data-value="${esc(term)}"><span class="hs-chip-text">${esc(term)}</span></button><button type="button" class="hs-chip-rm" data-action="search-rm-recent" data-value="${esc(term)}" aria-label="${esc(t('hs_clear'))}">×</button></span>`).join('')}</div>
+  </div>` : '';
+  const flameSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.9 2.3c.3 2.7-1.1 4.8-2.6 6.4-1.3 1.4-2.3 2.7-2.3 4.6 0 2.3 1.8 4.2 4.1 4.2 2.4 0 4.3-1.9 4.3-4.4 0-1.5-.6-2.8-1.5-3.9 2.6.9 4.6 3.5 4.6 6.6 0 3.9-3.2 7.1-7.2 7.1-4.1 0-7.4-3.2-7.4-7.3 0-3.2 1.7-5.8 3.6-8 1.5-1.7 3.1-3.4 4.4-5.3Z"/></svg>';
+  const hotHtml = chips.length ? `<div class="hs-section">
+    <div class="hs-head"><h3 class="hs-title"><span class="hs-icon hs-icon-hot">${flameSvg}</span>${t('hs_hot')}</h3><span class="hs-more">${t('hs_hot_sub')}</span></div>
+    <div class="hs-chips">${chips.map(c => {
+      const rankCls = c.rank ? ` hs-chip-hot-${c.rank}` : '';
+      return `<button type="button" class="hs-chip${rankCls}" data-action="${c.kind === 'tab' ? 'search-pick-tab' : 'search-pick-query'}" data-value="${esc(c.value)}">${c.rank ? `<span class="hs-chip-rank">${c.rank}</span>` : ''}<span class="hs-chip-text">${esc(c.label)}</span>${c.kind === 'tab' ? `<span class="hs-chip-tag">${t('hs_topic')}</span>` : ''}</button>`;
+    }).join('')}</div>
+  </div>` : '';
+  const list = S.search.tab === 'picks' ? featuredPlays().slice(0, 6) : hotSearchPlays().slice(0, 6);
+  const recHtml = list.length ? `<div class="hs-section">
+    <div class="hs-head">
+      <h3 class="hs-title"><span class="hs-icon">${ICON.star}</span>${t('hs_rec')}</h3>
+      <div class="hs-head-actions">
+        <div class="hs-tabs">
+          <button type="button" class="hs-tab${S.search.tab === 'hot' ? ' active' : ''}" data-action="search-tab" data-tab="hot">${t('hs_tab_hot')}</button>
+          <button type="button" class="hs-tab${S.search.tab === 'picks' ? ' active' : ''}" data-action="search-tab" data-tab="picks">${t('hs_tab_picks')}</button>
+        </div>
+        <button type="button" class="hs-more" data-action="search-all-hot">${t('hs_all')}</button>
+      </div>
+    </div>
+    <div class="hs-grid">${list.map((p, i) => renderSearchPlayItem(p, i + 1, '')).join('')}</div>
+  </div>` : '';
+  return recentHtml + hotHtml + recHtml;
+}
+
+function renderSearchModal() {
+  const q = S.search.q || '';
+  return `<div class="overlay search-overlay" data-action="search-overlay"><div class="hs-panel" role="dialog" aria-modal="true" aria-label="${esc(t('nav_search'))}">
+    <div class="hs-bar">
+      <span class="hs-bar-icon">${searchIconSvg(16)}</span>
+      <input id="top-search-input" type="search" value="${esc(q)}" placeholder="${esc(t('search_ph'))}" autocomplete="off" spellcheck="false">
+      ${q ? `<button type="button" class="hs-bar-clear" data-action="search-clear-input" aria-label="${esc(t('hs_clear'))}">×</button>` : ''}
+      <kbd class="hs-kbd">ESC</kbd>
+    </div>
+    <div id="hs-body" class="hs-body">${renderSearchBody()}</div>
+  </div></div>`;
+}
+
+function updateSearchBody() {
+  const body = $('#hs-body');
+  if (body) body.innerHTML = renderSearchBody();
+  const clearBtn = $('.hs-bar-clear');
+  const q = S.search.q || '';
+  if (q && !clearBtn) {
+    const inp = $('#top-search-input');
+    if (inp) inp.insertAdjacentHTML('afterend', `<button type="button" class="hs-bar-clear" data-action="search-clear-input" aria-label="${esc(t('hs_clear'))}">×</button>`);
+  } else if (!q && clearBtn) {
+    clearBtn.remove();
+  }
+}
+
+function commitSearch(query) {
+  const clean = (query || '').trim();
+  if (clean) saveRecentSearch(clean);
+  S.view.q = clean;
+  S.modal = null;
+  location.hash = libraryHash();
+  render();
+}
+
 /* ---------------- modal management ---------------- */
 function renderModal() {
   const root = $('#modal-root');
+  if (S.modal === 'search') {
+    root.innerHTML = renderSearchModal();
+    renderTop();
+    const inp = $('#top-search-input');
+    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    return;
+  }
   if (S.detail.slug && !S.modal) {
     root.innerHTML = renderDetail();
     applyWidths(root);
@@ -1169,6 +1383,7 @@ function closeModal() {
   }
   S.modal = null;
   renderModal();
+  renderTop();
   bleSyncScan();
 }
 
@@ -1416,6 +1631,51 @@ const actions = {
     if (p && !p.ready) requestFetch(p.slug);
     else startPortScan();
   },
+  'open-search': () => {
+    if (S.modal && !canClose()) return;
+    S.search.q = S.view.q || '';
+    S.modal = 'search';
+    renderModal();
+  },
+  'search-overlay': (el, ev) => { if (ev.target === el) closeModal(); },
+  'search-clear-input': () => {
+    S.search.q = '';
+    const inp = $('#top-search-input');
+    if (inp) { inp.value = ''; inp.focus(); }
+    updateSearchBody();
+  },
+  'search-submit': () => commitSearch(S.search.q),
+  'search-pick-query': el => commitSearch(el.dataset.value || ''),
+  'search-pick-tab': el => {
+    S.view.cat = 'all';
+    S.view.tab = el.dataset.value || 'all';
+    S.view.q = '';
+    S.modal = null;
+    location.hash = libraryHash();
+    render();
+  },
+  'search-open-play': el => {
+    const p = S.bySlug.get(el.dataset.slug);
+    if (p) saveRecentSearch(pick(p.title));
+    S.modal = null;
+    location.hash = '#/play/' + encodeURIComponent(el.dataset.slug);
+    renderTop();
+  },
+  'search-tab': el => { S.search.tab = el.dataset.tab === 'picks' ? 'picks' : 'hot'; updateSearchBody(); },
+  'search-all-hot': () => {
+    S.view.cat = 'all'; S.view.tab = 'all'; S.view.q = '';
+    S.view.sort = S.search.tab === 'picks' ? 'newest' : 'downloads';
+    S.modal = null;
+    location.hash = libraryHash();
+    render();
+  },
+  'search-clear-recent': () => { clearRecentSearches(); updateSearchBody(); },
+  'search-rm-recent': el => { removeRecentSearch(el.dataset.value || ''); updateSearchBody(); },
+  'clear-search-filter': () => {
+    S.view.q = '';
+    history.replaceState(null, '', libraryHash());
+    render();
+  },
   'refresh-catalog': async () => {
     if (S.catalogLoading) return;
     S.catalogLoading = true;
@@ -1503,6 +1763,11 @@ document.addEventListener('toggle', ev => {
 }, true);
 let searchTimer = null;
 document.addEventListener('input', ev => {
+  if (ev.target.id === 'top-search-input') {
+    S.search.q = ev.target.value;
+    updateSearchBody();
+    return;
+  }
   if (ev.target.id !== 'search') return;
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
@@ -1512,9 +1777,23 @@ document.addEventListener('input', ev => {
   }, 160);
 });
 document.addEventListener('keydown', ev => {
-  if (ev.key !== 'Escape') return;
-  if (S.modal && canClose()) closeModal();
-  else if (S.detail.slug) closeDetail();
+  if (ev.key === 'Enter' && ev.target && ev.target.id === 'top-search-input') {
+    ev.preventDefault();
+    commitSearch(S.search.q);
+    return;
+  }
+  if (ev.key === 'Escape') {
+    if (S.modal && canClose()) closeModal();
+    else if (S.detail.slug) closeDetail();
+    return;
+  }
+  const tag = ev.target && ev.target.tagName;
+  const editing = tag === 'INPUT' || tag === 'TEXTAREA' || (ev.target && ev.target.isContentEditable);
+  if (((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') || (ev.key === '/' && !editing && !ev.metaKey && !ev.ctrlKey && !ev.altKey)) {
+    if (S.modal && !canClose()) return;
+    ev.preventDefault();
+    actions['open-search']();
+  }
 });
 // CSP forbids inline onerror handlers; hide broken images here instead.
 document.addEventListener('error', ev => { if (ev.target.tagName === 'IMG') ev.target.classList.add('broken'); }, true);
