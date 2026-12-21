@@ -688,7 +688,7 @@ function renderFeatured() {
   const plays = featuredPlays();
   if (!plays.length) return '';
   return `<section class="featured">
-    <div class="section-title"><div><div class="section-kicker">${t('featured_kicker')}</div><h2>${t('featured')}</h2></div></div>
+    <div class="section-title"><div><div class="section-kicker">${t('featured_kicker')}</div><h2>${t('featured')}</h2></div><div class="rail-nav"><button class="round" data-action="rail" data-dir="-1" aria-label="prev">${ICON.left}</button><button class="round" data-action="rail" data-dir="1" aria-label="next">${ICON.right}</button></div></div>
     <div class="rail" id="rail">${plays.map(p => `
       <article class="feature-card" data-action="open-play" data-slug="${esc(p.slug)}">
         <div class="feature-media"><span class="badge">${t('featured_badge')}</span>${isMotionOnly(p) ? `<span class="badge motion-badge">${t('motion_badge')}</span>` : ''}${p.thumb || p.cover ? `<img src="${media(p.thumb || p.cover)}" alt="" loading="lazy">` : ''}</div>
@@ -699,7 +699,6 @@ function renderFeatured() {
           <div class="row">${installButton(p)}</div>
         </div>
       </article>`).join('')}</div>
-    <div class="rail-nav"><button class="round" data-action="rail" data-dir="-1" aria-label="prev">${ICON.left}</button><button class="round" data-action="rail" data-dir="1" aria-label="next">${ICON.right}</button></div>
   </section>`;
 }
 
@@ -733,15 +732,15 @@ function renderCard(p) {
   const motion = isMotionOnly(p);
   return `<article class="card" data-action="open-play" data-slug="${esc(p.slug)}">
     <div class="thumb">${p.thumb || p.cover ? `<img src="${media(p.thumb || p.cover)}" alt="" loading="lazy">` : ''}</div>
-    <div class="card-top"><div class="card-chips">${p.removed ? `<span class="chip red">${t('removed')}</span>` : `<span class="chip">${esc(categoryName(p.category))}</span>`}${motion ? `<span class="chip cyan">${t('motion_badge')}</span>` : ''}</div>${upd ? `<span class="updated">↻ ${upd}</span>` : ''}</div>
-    <h3>${esc(pick(p.title))}</h3>
-    <p>${esc(pick(p.description))}</p>
-    <div class="card-meta">
+    <div class="card-body">
+      <div class="card-top"><div class="card-chips">${p.removed ? `<span class="chip red">${t('removed')}</span>` : `<span class="chip">${esc(categoryName(p.category))}</span>`}${motion ? `<span class="chip cyan">${t('motion_badge')}</span>` : ''}</div>${upd ? `<span class="updated">↻ ${upd}</span>` : ''}</div>
+      <h3 title="${esc(pick(p.title))}">${esc(pick(p.title))}</h3>
+      <p>${esc(pick(p.description))}</p>
       <div class="card-author">${authorAvatarHtml(p.author)}<span>${esc(p.author.name)}</span></div>
-      <div class="card-foot">
-        <div class="stats"><span>${ICON.download}${fmtNum(p.downloads)}</span><span>${ICON.heart}${fmtNum(p.hearts)}</span><span>${ICON.chat}${fmtNum(p.comments)}</span></div>
-        ${installButton(p)}
-      </div>
+    </div>
+    <div class="card-foot">
+      <div class="stats"><span>${ICON.download}${fmtNum(p.downloads)}</span><span>${ICON.heart}${fmtNum(p.hearts)}</span><span>${ICON.chat}${fmtNum(p.comments)}</span></div>
+      ${installButton(p)}
     </div>
   </article>`;
 }
