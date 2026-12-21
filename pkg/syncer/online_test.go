@@ -106,3 +106,74 @@ func TestFetchOnlineIndexAndFirmwareURLWithoutOfflineSync(t *testing.T) {
 		t.Fatalf("unexpected firmware URL: %q", fwURL)
 	}
 }
+
+func TestFetchOnlineIndexUsesBootstrapAndParallelPages(t *testing.T) {
+	var bootstrapSeen bool
+	var recsCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		q := r.URL.Query()
+		if q.Get("bootstrap") == "true" && q.Get("limit") == "1" {
+			recsCalls++
+		}
+		if q.Get("tag") == "must-play" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":         true,
+				"plays":      []map[string]any{{"id": 1, "slug": "play-1"}},
+				"pagination": map[string]any{"total": 1, "hasMore": false},
+			})
+			return
+		}
+		offset := q.Get("offset")
+		if offset == "" || offset == "0" {
+			if q.Get("bootstrap") == "true" {
+				bootstrapSeen = true
+			}
+			plays := make([]map[string]any, 50)
+			for i := 0; i < 50; i++ {
+				plays[i] = map[string]any{
+					"id": i + 1, "slug": "play-" + string(rune('a'+i%26)) + "-" + string(rune('0'+i/26)),
+					"title": map[string]string{"zh": "玩法", "en": "Play"}, "categoryKey": "games",
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":            true,
+				"plays":         plays,
+				"pagination":    map[string]any{"total": 52, "hasMore": true},
+				"discoveryTags": []map[string]any{{"key": "must-play", "name": map[string]string{"zh": "必玩", "en": "Must"}, "enabled": true}},
+				"bootstrap":     map[string]any{"recommendations": []map[string]any{{"id": 1}}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true,
+			"plays": []map[string]any{
+				{"id": 51, "slug": "play-51", "title": map[string]string{"zh": "玩法51", "en": "Play51"}, "categoryKey": "games"},
+				{"id": 52, "slug": "play-52", "title": map[string]string{"zh": "玩法52", "en": "Play52"}, "categoryKey": "games"},
+			},
+			"pagination": map[string]any{"total": 52, "hasMore": false},
+		})
+	}))
+	defer srv.Close()
+
+	mgr := New(NewClient(srv.URL, "0.10.10-test"))
+	idx, err := mgr.FetchOnlineIndex(context.Background(), library.Library{Root: t.TempDir()})
+	if err != nil {
+		t.Fatalf("FetchOnlineIndex failed: %v", err)
+	}
+	if !bootstrapSeen {
+		t.Fatalf("expected page 0 to request bootstrap=true")
+	}
+	if recsCalls != 0 {
+		t.Fatalf("expected 0 redundant recommendations calls when bootstrap payload is present, got %d", recsCalls)
+	}
+	if len(idx.Plays) != 52 {
+		t.Fatalf("expected 52 plays across parallel pages, got %d", len(idx.Plays))
+	}
+	if len(idx.Recommendations) != 1 || idx.Recommendations[0] != 1 {
+		t.Fatalf("expected recommendation [1], got %v", idx.Recommendations)
+	}
+	if len(idx.Topics) != 1 || idx.Topics[0].Key != "must-play" || len(idx.Topics[0].IDs) != 1 {
+		t.Fatalf("unexpected topics: %+v", idx.Topics)
+	}
+}

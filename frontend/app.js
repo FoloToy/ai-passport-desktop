@@ -66,9 +66,9 @@ const I18N = {
     // settings
     settings_title: '设置', s_library: '玩法存储目录', s_library_sub: '玩法、图片和固件都保存在这里。',
     change_dir: '更改目录', reveal: '在访达中打开', reveal_win: '在资源管理器中打开', usage: '已占用', files: '文件数', free: '可用空间',
-    s_data: '离线下载', s_data_sub: '默认使用在线模式浏览玩法（像浏览器一样）。如需无网浏览，可在此将玩法目录与封面图离线下载到本地（默认仅下载封面，固件在刷入时按需下载）。',
-    mode_label: '当前模式', mode_online: '在线模式（默认）', mode_offline: '离线缓存（封面）',
-    offline_download: '离线下载封面',
+    s_data: '在线浏览与离线缓存', s_data_sub: '桌面端默认直接通过 Web API 实时加载玩法社区（与手机 App 一致，不提前下载，启动更快）。固件在第一次刷入时按需下载并缓存在本地；如确需无网浏览，也可手动缓存封面图。',
+    mode_label: '当前模式', mode_online: '在线模式（默认，实时获取）', mode_offline: '在线优先（含离线备用缓存）',
+    offline_download: '可选：离线缓存封面',
     online_loading: '正在加载在线玩法…', online_err_title: '暂时无法连接玩法社区', online_err_sub: '请检查网络连接后重试，或前往设置进行离线下载。',
     open_settings: '前往设置', refresh_online: '刷新',
     last_sync: '上次更新',
@@ -177,9 +177,9 @@ const I18N = {
     retry: 'Retry', done: 'Done', log: 'Details', chip: 'Chip', mac: 'MAC', flash_size: 'Flash',
     settings_title: 'Settings', s_library: 'Library folder', s_library_sub: 'Plays, images, and cached firmware live here.',
     change_dir: 'Change folder', reveal: 'Show in Finder', reveal_win: 'Show in Explorer', usage: 'Used', files: 'Files', free: 'Free space',
-    s_data: 'Offline library', s_data_sub: 'Online mode is used by default (like a browser). Download the catalog and cover images here for offline browsing (covers only by default; firmware downloads on demand).',
-    mode_label: 'Mode', mode_online: 'Online (default)', mode_offline: 'Offline cached (covers)',
-    offline_download: 'Download covers',
+    s_data: 'Online browsing & cache', s_data_sub: 'Desktop loads the live community catalog via Web API by default (same as mobile apps, zero upfront downloads). Firmware downloads on demand when flashing; optionally cache cover images for offline browsing.',
+    mode_label: 'Mode', mode_online: 'Online (default, live)', mode_offline: 'Online-first (with offline fallback)',
+    offline_download: 'Optional: cache covers offline',
     online_loading: 'Loading plays online…', online_err_title: 'Unable to reach community', online_err_sub: 'Check your network and retry, or manage offline downloads in Settings.',
     open_settings: 'Settings', refresh_online: 'Refresh',
     last_sync: 'Last update',
@@ -491,8 +491,6 @@ function renderTopRight() {
     const wait = countdown(sy.throttledUntil);
     const label = sy.kind === 'move' ? t('moving_pill') : wait ? `${t('pill_wait')} ${wait}` : sy.phase === 'firmware' ? `${t('pill_firmware')} ${sy.firmwareDone}/${sy.firmwareTotal}` : `${t('sync_pill')} ${pct}%`;
     pill = `<button class="pill ${wait ? 'amber' : 'green'}" data-action="open-sync"><span class="dot"></span>${label}<span class="mini-bar"><i data-w="${pct}"></i></span></button>`;
-  } else if (st.update.available && st.library.hasIndex) {
-    pill = `<button class="pill amber" data-action="start-sync"><span class="dot"></span>${t('update_available')} · ${t('update_now')}</button>`;
   }
   $('#topright').innerHTML = pill;
   applyWidths($('#topright'));
@@ -655,7 +653,6 @@ function renderLibrary() {
   const st = S.server;
   let banner = '';
   if (st.sync.running && st.sync.phase === 'firmware') banner = `<div class="banner green"><p>${t('browse_while')}</p><button class="btn soft small" data-action="open-sync">${t('sync_title')}</button></div>`;
-  else if (st.library.hasIndex && !st.sync.running && !st.library.complete) banner = `<div class="banner"><p>${t('banner_incomplete')}</p><button class="btn soft small" data-action="start-sync">${t('continue_update')}</button></div>`;
 
   const devFilter = `<div class="segmented device-filter">${['all', 'motion', 'standard'].map(k => `<button class="${(v.device || 'all') === k ? 'active' : ''}" data-action="device-filter" data-device="${k}">${t('dev_filter_' + k)}</button>`).join('')}</div>`;
   const refreshBtn = !st.library.hasIndex ? `<button class="btn ghost small" data-action="refresh-catalog" ${S.catalogLoading ? 'disabled' : ''}>↻ ${t('refresh_online')}</button>` : '';
@@ -1208,8 +1205,8 @@ function renderSettings() {
         <dt>${t('status')}</dt><dd>${lib.hasIndex ? (lib.complete ? t('complete') : t('incomplete')) : t('mode_online')}</dd>
       </dl>
       <div class="buttons">
-        ${lib.hasIndex ? `<button class="btn" data-action="check-update" ${st.sync.running ? 'disabled' : ''}>${t('check_update')}</button>` : ''}
-        <button class="btn primary" data-action="start-sync" ${st.sync.running ? 'disabled' : ''}>${lib.hasIndex ? t('update_now') : t('offline_download')}</button>
+        <button class="btn primary" data-action="refresh-catalog" ${S.catalogLoading ? 'disabled' : ''}>${t('refresh_online')}</button>
+        <button class="btn ghost" data-action="start-sync" ${st.sync.running ? 'disabled' : ''}>${lib.hasIndex ? t('update_now') : t('offline_download')}</button>
         <span class="inline-note">${esc(updateLine)}</span>
       </div>
     </section>

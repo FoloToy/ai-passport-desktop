@@ -22,9 +22,11 @@ Object.assign(I18N.zh, {
   inst_reboot_q: '重启后设备会退出安装模式，运行已安装的玩法。确定吗？', inst_disconnect: '断开连接', inst_reconnect: '重新连接',
   inst_joined: w => `设备已连上 ${w}`, inst_pick: '在“设备”页选择一台安装模式设备。',
   /* Wi-Fi picker */
-  wifi_choose: '选择 Wi-Fi', wifi_scan: '扫描', wifi_refresh: '刷新', wifi_scanning: '设备正在扫描 Wi-Fi…', wifi_none: '没有扫描到 Wi-Fi，请刷新。',
-  wifi_open: '开放网络', wifi_hidden: '手动输入隐藏网络', wifi_name: 'Wi-Fi 名称', wifi_pw: '密码（开放网络可留空）',
-  wifi_join: '连接', wifi_joining: '正在连接…', wifi_note: '只支持 2.4 GHz 网络。密码只发给设备，App 不保存、不上传。', wifi_selected: s => `已选择：${s}`,
+  wifi_choose: '选择 Wi-Fi', wifi_saved: '已保存的 Wi-Fi', wifi_saved_note: '仅存本机', wifi_saved_empty: '暂无已保存网络，配网成功后会自动保留在这里。',
+  wifi_nearby: '附近 Wi-Fi', wifi_24g: '仅 2.4G', wifi_scan: '扫描', wifi_refresh: '刷新', wifi_scanning: '正在搜索附近 2.4G Wi-Fi…', wifi_none: '未搜到附近 Wi-Fi，可点「刷新」或在下方手动添加。',
+  wifi_open: '开放网络', wifi_saved_inrange: '附近可用 · 点按直连', wifi_saved_tap: '点按直连', wifi_saved_pw: '点按输入密码', wifi_forget: '移除',
+  wifi_hidden: '手动添加网络', wifi_hidden_sub: '连接隐藏网络或手动输入 Wi-Fi 名称', wifi_name: 'Wi-Fi 名称', wifi_pw: 'Wi-Fi 密码（无密码可留空）',
+  wifi_join: '连接', wifi_joining: '正在连接…', wifi_note: '记住此 Wi-Fi（仅存本机，不上传）', wifi_selected: s => `加入「${s}」`,
   /* wireless install */
   wi_btn: '无线安装', wi_title: '无线安装', wi_steps: '无线安装步骤',
   wi_step1: '装好无线安装器', wi_step1_sub: '只需用数据线装一次，装过可以跳过',
@@ -97,7 +99,11 @@ Object.assign(I18N.en, {
   inst_ready_go: 'Wi-Fi connected. You can install from the community', inst_go: 'Go to community', inst_reboot: 'Restart device (exit install mode)',
   inst_reboot_q: 'The device leaves install mode and runs the installed play. Restart it?', inst_disconnect: 'Disconnect', inst_reconnect: 'Reconnect',
   inst_joined: w => `Device connected to ${w}`, inst_pick: 'Choose a device in install mode on the Device tab.',
-  wifi_choose: 'Choose Wi-Fi', wifi_scan: 'Scan', wifi_refresh: 'Refresh', wifi_scanning: 'The device is scanning for Wi-Fi…', wifi_none: 'No Wi-Fi found. Refresh to try again.',
+  wifi_choose: 'Choose Wi-Fi', wifi_saved: 'Saved Wi-Fi', wifi_saved_note: 'Stored locally', wifi_saved_empty: 'No saved networks yet. Successful setups appear here.',
+  wifi_nearby: 'Nearby Wi-Fi', wifi_24g: '2.4G only', wifi_scan: 'Scan', wifi_refresh: 'Refresh', wifi_scanning: 'Scanning nearby 2.4G Wi-Fi…', wifi_none: 'No Wi-Fi found. Tap Refresh or add one below.',
+  wifi_open: 'Open', wifi_saved_inrange: 'In range · Tap to connect', wifi_saved_tap: 'Tap to connect', wifi_saved_pw: 'Tap to enter password', wifi_forget: 'Forget',
+  wifi_hidden: 'Add Network Manually', wifi_hidden_sub: 'Join a hidden or unlisted 2.4G Wi-Fi', wifi_name: 'Wi-Fi Name', wifi_pw: 'Wi-Fi Password (optional)',
+  wifi_join: 'Connect', wifi_joining: 'Connecting…', wifi_note: 'Save on this computer (never uploaded)', wifi_selected: s => `Join "${s}"`,
   wifi_open: 'Open network', wifi_hidden: 'Enter a hidden network', wifi_name: 'Wi-Fi name', wifi_pw: 'Password (leave empty for open networks)',
   wifi_join: 'Connect', wifi_joining: 'Connecting…', wifi_note: "Only 2.4 GHz networks work. The password goes only to the device. The app doesn't save or upload it.", wifi_selected: s => `Selected: ${s}`,
   wi_btn: 'Wireless install', wi_title: 'Wireless install', wi_steps: 'Wireless install steps',
@@ -388,25 +394,82 @@ function renderBleDevice(sub) {
     <div id="ble-page">${sub === 'installer' ? installerPage() : passportPage()}</div></div>`;
 }
 
-/* ---------------- Wi-Fi picker ---------------- */
+/* ---------------- Wi-Fi picker (Saved -> Nearby -> Manual) ---------------- */
+const WIFI_STORE_KEY = 'ai_passport_saved_wifis_v1';
+function savedWifisLoad() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(WIFI_STORE_KEY) || '[]');
+    return Array.isArray(arr) ? arr.filter(x => x && x.ssid).slice(0, 16) : [];
+  } catch { return []; }
+}
+function savedWifisRemember(ssid, pw, open) {
+  const clean = String(ssid || '').trim();
+  if (!clean) return;
+  const isOpen = !!open || !pw;
+  const entry = { ssid: clean, password: isOpen ? '' : String(pw), open: isOpen, lastUsed: Date.now() };
+  try {
+    const next = [entry, ...savedWifisLoad().filter(x => x.ssid !== clean)].slice(0, 16);
+    localStorage.setItem(WIFI_STORE_KEY, JSON.stringify(next));
+  } catch { /* ignore */ }
+}
+function savedWifisForget(ssid) {
+  try {
+    const next = savedWifisLoad().filter(x => x.ssid !== ssid);
+    localStorage.setItem(WIFI_STORE_KEY, JSON.stringify(next));
+  } catch { /* ignore */ }
+}
+
 function wifiPicker(kind) {
   const w = BL.wifi || {};
-  const busy = w.busy;
-  let list;
-  if (w.list === null) list = busy ? `<div class="searching"><span class="spinner"></span>${t('wifi_scanning')}</div>` : '';
-  else if (!w.list.length) list = `<div class="searching">${busy ? `<span class="spinner"></span>${t('wifi_scanning')}` : t('wifi_none')}</div>`;
-  else list = w.list.map(ap => `<label class="port ${!w.hidden && w.sel === ap.ssid ? 'selected' : ''}"><input type="radio" name="wifi" value="${esc(ap.ssid)}" data-action="wifi-pick" ${!w.hidden && w.sel === ap.ssid ? 'checked' : ''}>
-      <span><b>${esc(ap.ssid)}</b><small>${ap.rssi} dBm${ap.open ? ' · ' + t('wifi_open') : ''}</small></span><span></span></label>`).join('');
+  const busy = !!w.busy;
+  const scanning = busy && !w.joining;
+  const saved = savedWifisLoad();
+  const savedMap = new Map(saved.map(x => [x.ssid, x]));
+  const scannedSet = new Set((w.list || []).map(ap => ap.ssid));
+
+  const savedRows = saved.length
+    ? saved.map(item => {
+        const inRange = scannedSet.has(item.ssid);
+        const hasCred = item.open || !!item.password;
+        const sub = inRange && hasCred ? t('wifi_saved_inrange') : hasCred ? t('wifi_saved_tap') : t('wifi_saved_pw');
+        return `<div class="list-row static"><span><b>${esc(item.ssid)}</b><small>${esc(sub)}</small></span>
+          <button class="btn small" data-action="wifi-saved-tap" data-kind="${kind}" data-ssid="${esc(item.ssid)}" ${busy ? 'disabled' : ''}>${t('wifi_join')}</button>
+          <button class="btn ghost small" data-action="wifi-forget" data-ssid="${esc(item.ssid)}" ${busy ? 'disabled' : ''}>${t('wifi_forget')}</button></div>`;
+      }).join('')
+    : `<div class="searching">${t('wifi_saved_empty')}</div>`;
+
+  let nearbyList;
+  if (w.list === null || (scanning && !w.list.length)) {
+    nearbyList = scanning ? `<div class="searching"><span class="spinner"></span>${t('wifi_scanning')}</div>` : '';
+  } else if (!w.list.length) {
+    nearbyList = `<div class="searching">${t('wifi_none')}</div>`;
+  } else {
+    const refreshRow = scanning ? `<div class="searching"><span class="spinner"></span>${t('wifi_scanning')}</div>` : '';
+    nearbyList = refreshRow + w.list.map(ap => {
+      const sv = savedMap.get(ap.ssid);
+      const sub = [ap.rssi + ' dBm', sv ? t('wifi_saved') : '', ap.open ? t('wifi_open') : ''].filter(Boolean).join(' · ');
+      return `<label class="port ${!w.hidden && w.sel === ap.ssid ? 'selected' : ''}"><input type="radio" name="wifi" value="${esc(ap.ssid)}" data-action="wifi-pick" ${!w.hidden && w.sel === ap.ssid ? 'checked' : ''}>
+        <span><b>${esc(ap.ssid)}</b><small>${esc(sub)}</small></span><span></span></label>`;
+    }).join('');
+  }
+
   const ssid = w.hidden ? w.ssid : w.sel;
+  const showForm = !!(w.hidden || w.sel);
   return `<div class="wifi-picker">
-    <div class="row"><b>${t('wifi_choose')}</b><button class="btn ghost small" data-action="wifi-scan" data-kind="${kind}" ${busy ? 'disabled' : ''}>${w.list ? t('wifi_refresh') : t('wifi_scan')}</button></div>
-    <div class="ports">${list}</div>
-    <label class="check mt10"><input type="checkbox" data-action="wifi-hidden" ${w.hidden ? 'checked' : ''}> ${t('wifi_hidden')}</label>
-    ${w.hidden ? `<input class="field mt10" id="wifi-ssid" data-bind="ssid" maxlength="32" placeholder="${esc(t('wifi_name'))}" value="${esc(w.ssid)}" spellcheck="false">` : ssid ? `<p class="m-sub">${esc(t('wifi_selected', ssid))}</p>` : ''}
-    <input class="field mt10" id="wifi-pw" data-bind="pw" type="password" maxlength="64" placeholder="${esc(t('wifi_pw'))}" value="${esc(w.pw)}" autocomplete="off">
+    <div class="row"><b>${t('wifi_saved')}</b><small>${t('wifi_saved_note')}</small></div>
+    <div class="ports">${savedRows}</div>
+
+    <div class="row mt10"><b>${t('wifi_nearby')} · ${t('wifi_24g')}</b><button class="btn ghost small" data-action="wifi-scan" data-kind="${kind}" ${busy ? 'disabled' : ''}>${w.list ? t('wifi_refresh') : t('wifi_scan')}</button></div>
+    <div class="ports">${nearbyList}</div>
+
+    <label class="check mt10"><input type="checkbox" data-action="wifi-hidden" ${w.hidden ? 'checked' : ''}> ${t('wifi_hidden')}（${t('wifi_hidden_sub')}）</label>
+    ${showForm ? `
+      ${w.hidden ? `<input class="field mt10" id="wifi-ssid" data-bind="ssid" maxlength="32" placeholder="${esc(t('wifi_name'))}" value="${esc(w.ssid)}" spellcheck="false">` : `<p class="m-sub mt10">${esc(t('wifi_selected', ssid))}</p>`}
+      <input class="field mt10" id="wifi-pw" data-bind="pw" type="password" maxlength="64" placeholder="${esc(t('wifi_pw'))}" value="${esc(w.pw)}" autocomplete="off">
+      <div class="buttons mt10"><button class="btn primary" data-action="wifi-join" data-kind="${kind}" ${busy || !ssid ? 'disabled' : ''}>${busy && w.joining ? t('wifi_joining') : t('wifi_join')}</button></div>
+      <p class="m-note">${t('wifi_note')}</p>
+    ` : ''}
     ${w.error ? `<div class="notice red mt10">${esc(w.error)}</div>` : ''}
-    <p class="m-note">${t('wifi_note')}</p>
-    <div class="buttons"><button class="btn primary" data-action="wifi-join" data-kind="${kind}" ${busy || !ssid ? 'disabled' : ''}>${busy && w.joining ? t('wifi_joining') : t('wifi_join')}</button></div>
   </div>`;
 }
 
@@ -418,27 +481,34 @@ async function wifiScan(kind) {
   try {
     const list = kind === 'blufi' ? await BL.blufi.client.scanWifi() : await BL.inst.client.scanWifi();
     w.list = list;
-    if (!w.sel && list.length) w.sel = list[0].ssid;
   } catch (e) { w.error = bleMsg(e); if (!w.list) w.list = []; }
   w.busy = false;
   bleChanged();
 }
 
-async function wifiJoin(kind) {
+async function wifiJoin(kind, overrideSsid, overridePw) {
   const w = BL.wifi;
   if (!w || w.busy) return;
-  const ssid = (w.hidden ? w.ssid : w.sel).trim();
+  const ssid = String(overrideSsid !== undefined ? overrideSsid : (w.hidden ? w.ssid : w.sel)).trim();
+  const pw = String(overridePw !== undefined ? overridePw : (w.pw || ''));
   if (!ssid) return;
-  if (kind === 'blufi') { blufiProvision(ssid, w.pw); return; }
+  if (kind === 'blufi') {
+    savedWifisRemember(ssid, pw, pw.length === 0);
+    blufiProvision(ssid, pw);
+    return;
+  }
   const inst = BL.inst;
   w.busy = true; w.joining = true; w.error = '';
   bleChanged();
   try {
-    await inst.client.joinWifi(ssid, w.pw);
+    await inst.client.joinWifi(ssid, pw);
+    savedWifisRemember(ssid, pw, pw.length === 0);
     inst.wifiName = ssid;
     inst.message = t('inst_joined', ssid);
     bleRemember(inst.id, inst.name, inst.info && inst.info.sn, 'installer', { wifi: ssid });
     w.pw = '';
+    w.sel = '';
+    w.hidden = false;
   } catch (e) { w.error = bleMsg(e); }
   w.busy = false; w.joining = false;
   bleChanged();
@@ -1303,6 +1373,16 @@ Object.assign(actions, {
   },
   'wifi-scan': el => wifiScan(el.dataset.kind),
   'wifi-join': el => wifiJoin(el.dataset.kind),
+  'wifi-saved-tap': el => {
+    const item = savedWifisLoad().find(x => x.ssid === el.dataset.ssid);
+    if (!item) return;
+    if (item.open || item.password) {
+      wifiJoin(el.dataset.kind, item.ssid, item.password || '');
+    } else if (BL.wifi) {
+      BL.wifi.hidden = false; BL.wifi.sel = item.ssid; BL.wifi.pw = ''; bleChanged();
+    }
+  },
+  'wifi-forget': el => { savedWifisForget(el.dataset.ssid); bleChanged(); },
   'wireless-open': el => wirelessOpen(el.dataset.slug),
   'wi-connect': el => instConnect(el.dataset.id),
   'wi-switch-workcard': el => instSwitchFromWorkCard(el.dataset.id, el.dataset.sn),
