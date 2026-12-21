@@ -26,7 +26,14 @@ const I18N = {
     region_cn: '中国大陆 · folotoy.cn', region_global: 'Global · folotoy.com', region_switched: '已切换服务器',
     app_update_title: '软件更新', app_update_check: '检查软件更新', app_update_checking: '正在检查更新…',
     app_update_latest: '已是最新版本', app_update_found: v => `发现新版本 v${v}`,
-    app_update_download: '下载更新', app_update_notes: '更新说明', app_update_err: '检查软件更新失败',
+    app_update_pill: v => `新版本 v${v}`,
+    app_update_modal_title: '发现新版本',
+    app_update_current: '当前版本', app_update_latest_lbl: '最新版本',
+    app_update_download: '立即下载升级', app_update_notes: '更新说明', app_update_err: '检查软件更新失败',
+    app_update_later: '稍后提醒', app_update_skip: '忽略此版本', app_update_skipped: v => `已忽略 v${v} 启动提醒`,
+    app_update_hint_mac: '点击下载最新 DMG 安装包，打开后拖入「应用程序」覆盖原应用即可完成升级。',
+    app_update_hint_win: '点击下载最新安装程序，运行并覆盖安装即可完成升级。',
+    app_update_hint_linux: '点击下载最新安装包，覆盖安装即可完成升级。',
     results: n => `共 ${n} 款玩法`, developer: '开发者', install: '安装', not_ready: '未下载', removed: '已下架',
     updated_today: '今日更新', updated_yesterday: '昨日更新', updated_days: n => `${n} 天前更新`,
     empty_title: '没有找到玩法', empty_sub: '换个关键词或分类试试',
@@ -147,7 +154,14 @@ const I18N = {
     region_cn: 'China · folotoy.cn', region_global: 'Global · folotoy.com', region_switched: 'Server switched',
     app_update_title: 'App updates', app_update_check: 'Check for app updates', app_update_checking: 'Checking for updates…',
     app_update_latest: 'Up to date', app_update_found: v => `New version v${v} available`,
-    app_update_download: 'Download update', app_update_notes: 'Release notes', app_update_err: 'Update check failed',
+    app_update_pill: v => `Update v${v}`,
+    app_update_modal_title: 'Update Available',
+    app_update_current: 'Current', app_update_latest_lbl: 'Latest',
+    app_update_download: 'Download Update', app_update_notes: 'Release notes', app_update_err: 'Update check failed',
+    app_update_later: 'Remind Later', app_update_skip: 'Skip This Version', app_update_skipped: v => `Skipped startup reminder for v${v}`,
+    app_update_hint_mac: 'Download the latest DMG installer, open it, and drag the app into Applications to replace the old version.',
+    app_update_hint_win: 'Download and run the latest installer to upgrade in place.',
+    app_update_hint_linux: 'Download the latest package to upgrade your installation.',
     results: n => `${n} plays`, developer: 'by', install: 'Install', not_ready: 'Not downloaded', removed: 'Removed',
     updated_today: 'Updated today', updated_yesterday: 'Updated yesterday', updated_days: n => `Updated ${n}d ago`,
     empty_title: 'No plays found', empty_sub: 'Try another keyword or filter',
@@ -402,7 +416,7 @@ const S = {
   flash: { mode: 'play', slug: null, path: '', label: '', agree: false, ports: null, port: '', scanning: false, scanTimer: null },
   pendingDir: '',
   checking: false,
-  appUpdate: { checking: false, checked: false, data: null, error: '' },
+  appUpdate: { checking: false, checked: false, data: null, error: '', promptedVersion: '' },
   advanced: localStorage.getItem('plays-advanced') === '1',
   versionTaps: [],
 };
@@ -506,11 +520,14 @@ function renderTopRight() {
   if (!st) return;
   let pill = '';
   const sy = st.sync;
+  const au = S.appUpdate && S.appUpdate.data;
   if (sy.running) {
     const pct = sy.total ? Math.round((sy.done / sy.total) * 100) : 0;
     const wait = countdown(sy.throttledUntil);
     const label = sy.kind === 'move' ? t('moving_pill') : wait ? `${t('pill_wait')} ${wait}` : sy.phase === 'firmware' ? `${t('pill_firmware')} ${sy.firmwareDone}/${sy.firmwareTotal}` : `${t('sync_pill')} ${pct}%`;
     pill = `<button class="pill ${wait ? 'amber' : 'green'}" data-action="open-sync"><span class="dot"></span>${label}<span class="mini-bar"><i data-w="${pct}"></i></span></button>`;
+  } else if (au && au.available && au.latestVersion) {
+    pill = `<button type="button" class="pill green" data-action="open-app-update-modal"><span class="dot"></span>${esc(t('app_update_pill', au.latestVersion))}</button>`;
   }
   $('#topright').innerHTML = pill;
   applyWidths($('#topright'));
@@ -1332,7 +1349,7 @@ function renderModal() {
   }
   if (!S.modal) { root.innerHTML = ''; return; }
   const flashTitle = S.flash.mode === 'file' ? t('local_title') : S.flash.mode === 'backup' ? t('backup_write_title') : t('flash_title');
-  const titles = { sync: S.server.sync.kind === 'move' ? t('move_title') : t('sync_title'), flash: flashTitle, move: t('move_title'), account: t('login_title'), wireless: t('wi_title'), crop: t('pp_crop') };
+  const titles = { sync: S.server.sync.kind === 'move' ? t('move_title') : t('sync_title'), flash: flashTitle, move: t('move_title'), account: t('login_title'), wireless: t('wi_title'), crop: t('pp_crop'), 'app-update': t('app_update_modal_title') };
   root.innerHTML = `<div class="overlay"><div class="modal narrow" role="dialog" aria-modal="true">
     <div class="modal-head"><h2>${titles[S.modal]}</h2>${canClose() ? `<button class="close" data-action="close-modal" aria-label="close">${ICON.close}</button>` : ''}</div>
     <div class="modal-body sync-card" id="modal-body"></div></div></div>`;
@@ -1353,6 +1370,7 @@ function updateModal() {
   const pre = body.querySelector('details.log pre');
   const atBottom = pre ? pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8 : true;
   if (S.modal === 'account') { body.innerHTML = accountBody(); return; }
+  if (S.modal === 'app-update') { body.innerHTML = appUpdateModalBody(); return; }
   if (S.modal === 'wireless' || S.modal === 'crop') {
     bleReplace(body, S.modal === 'wireless' ? wirelessBody() : cropBody());
     if (S.modal === 'crop') cropDraw();
@@ -1454,16 +1472,71 @@ function operatorName(origin) {
   return lang === 'en' ? 'Shanghai SiliconPear Technology Co., Ltd.' : '上海喜梨信息科技有限公司';
 }
 
+const APP_UPDATE_SKIP_KEY = 'ai-passport-skip-update';
+function skippedUpdateVersion() {
+  try { return localStorage.getItem(APP_UPDATE_SKIP_KEY) || ''; } catch { return ''; }
+}
+function setSkippedUpdateVersion(ver) {
+  try {
+    if (ver) localStorage.setItem(APP_UPDATE_SKIP_KEY, ver);
+    else localStorage.removeItem(APP_UPDATE_SKIP_KEY);
+  } catch { /* ignore */ }
+}
+
+function appUpdateInstallHint() {
+  const plat = (S.server && S.server.platform) || '';
+  if (plat === 'darwin') return t('app_update_hint_mac');
+  if (plat === 'windows') return t('app_update_hint_win');
+  return t('app_update_hint_linux');
+}
+
+function appUpdateModalBody() {
+  const up = S.appUpdate && S.appUpdate.data;
+  if (!up || !up.available) {
+    return `<p class="m-sub">${esc(t('app_update_latest'))}</p><div class="modal-foot inline"><button class="btn primary" data-action="close-modal">${t('done')}</button></div>`;
+  }
+  const cur = up.currentVersion || (S.server && S.server.version) || '';
+  const summary = appUpdateSummary(up);
+  const metaParts = [up.date, up.fileName, up.fileSize ? fmtBytes(up.fileSize) : ''].filter(Boolean);
+  return `<div class="up-ver-row">
+      <div class="up-ver-box"><span>${esc(t('app_update_current'))}</span><b>v${esc(cur)}</b></div>
+      <span class="up-ver-arrow">→</span>
+      <div class="up-ver-box up-ver-new"><span>${esc(t('app_update_latest_lbl'))}</span><b>v${esc(up.latestVersion)}</b></div>
+    </div>
+    ${metaParts.length ? `<div class="up-meta">${esc(metaParts.join(' · '))}</div>` : ''}
+    ${summary ? `<div class="up-summary">${esc(summary)}</div>` : ''}
+    <p class="m-note">${esc(appUpdateInstallHint())}</p>
+    <div class="up-foot">
+      <button class="btn ghost small" data-action="skip-app-update">${t('app_update_skip')}</button>
+      <div class="up-foot-right">
+        ${up.notesUrl ? `<button class="btn ghost small" data-action="open-app-notes">${t('app_update_notes')} ↗</button>` : ''}
+        <button class="btn small" data-action="close-modal">${t('app_update_later')}</button>
+        ${up.downloadUrl ? `<button class="btn primary small" data-action="open-app-update">${t('app_update_download')}</button>` : ''}
+      </div>
+    </div>`;
+}
+
 async function checkAppUpdate(silent = false) {
   if (S.appUpdate.checking) return;
   S.appUpdate.checking = true;
   if (!silent) { S.appUpdate.error = ''; render(); }
   try {
     const data = await api('app-update');
-    S.appUpdate = { checking: false, checked: true, data, error: '' };
-    if (!silent && !data.available) toast(t('app_update_latest'));
+    const prevPrompted = S.appUpdate.promptedVersion || '';
+    S.appUpdate = { checking: false, checked: true, data, error: '', promptedVersion: prevPrompted };
+    if (!silent && !data.available) {
+      toast(`${t('app_update_latest')} (v${data.currentVersion || (S.server && S.server.version) || ''})`);
+    } else if (data.available) {
+      const busy = !!(S.modal || S.detail.slug || (S.server && S.server.flash && S.server.flash.active));
+      const skipped = silent && (skippedUpdateVersion() === data.latestVersion || prevPrompted === data.latestVersion);
+      if (!silent || (!skipped && !busy)) {
+        S.appUpdate.promptedVersion = data.latestVersion;
+        S.modal = 'app-update';
+        renderModal();
+      }
+    }
   } catch (e) {
-    S.appUpdate = { checking: false, checked: true, data: S.appUpdate.data, error: silent ? '' : t('app_update_err') };
+    S.appUpdate = { checking: false, checked: true, data: S.appUpdate.data, error: silent ? '' : t('app_update_err'), promptedVersion: S.appUpdate.promptedVersion || '' };
     if (!silent) toast(t('app_update_err'), true);
   }
   renderTop();
@@ -1551,6 +1624,19 @@ const actions = {
     } catch (e) { showError(e); }
   },
   'check-app-update': () => checkAppUpdate(false),
+  'open-app-update-modal': () => {
+    if (S.modal && !canClose()) return;
+    S.modal = 'app-update';
+    renderModal();
+  },
+  'skip-app-update': () => {
+    const ver = S.appUpdate && S.appUpdate.data && S.appUpdate.data.latestVersion;
+    if (ver) {
+      setSkippedUpdateVersion(ver);
+      toast(t('app_update_skipped', ver));
+    }
+    closeModal();
+  },
   'open-app-update': () => {
     const u = S.appUpdate.data && S.appUpdate.data.downloadUrl;
     if (u) api('open-update', { url: u }).catch(showError);
@@ -1853,3 +1939,4 @@ async function poll(forceRender) {
 applyRoute();
 poll(true);
 setTimeout(() => checkAppUpdate(true), 2500);
+setInterval(() => checkAppUpdate(true), 6 * 3600 * 1000);

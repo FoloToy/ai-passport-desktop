@@ -30,6 +30,7 @@ type AppUpdate struct {
 	DownloadURL    string `json:"downloadUrl,omitempty"`
 	FileName       string `json:"fileName,omitempty"`
 	FileSize       int64  `json:"fileSize,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
 	Platform       string `json:"platform,omitempty"`
 }
 
@@ -146,6 +147,7 @@ func ParseDesktopReleaseForProduct(raw []byte, product, currentVersion, goos, go
 				DownloadURL:    file.URL,
 				FileName:       file.Name,
 				FileSize:       file.Size,
+				SHA256:         file.SHA256,
 				Platform:       file.Platform,
 			}
 		}
