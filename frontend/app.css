@@ -77,14 +77,11 @@ img { display: block; }
 .brand { justify-self: start; display: flex; align-items: center; gap: 9px; font-weight: 900; letter-spacing: 0.02em; font-size: 16px; }
 .brand em { color: var(--green); font-style: normal; }
 .topnav { display: inline-flex; justify-self: center; align-items: center; gap: 3px; padding: 3px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
-.topnav a { display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; border-radius: 999px; color: var(--muted); font-weight: 600; font-size: 13px; --wails-draggable: no-drag; position: relative; transition: background 0.15s, color 0.15s; }
-.topnav a:hover { background: var(--panel-2); color: var(--text); }
-.topnav a.active { background: var(--green-bg); color: var(--green); }
-.topnav .nav-search { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; color: var(--muted); font-weight: 600; font-size: 13px; background: var(--panel-2); border: 1px solid var(--line); max-width: 190px; --wails-draggable: no-drag; transition: background 0.15s, color 0.15s, border-color 0.15s; }
+.topnav a, .topnav .nav-search { display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; border-radius: 999px; color: var(--muted); font-weight: 600; font-size: 13px; --wails-draggable: no-drag; position: relative; transition: background 0.15s, color 0.15s; }
+.topnav a:hover, .topnav .nav-search:hover { background: var(--panel-2); color: var(--text); }
+.topnav a.active, .topnav .nav-search.active { background: var(--green-bg); color: var(--green); }
+.topnav .nav-search { max-width: 180px; }
 .topnav .nav-search span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topnav .nav-search:hover { background: var(--panel-3); color: var(--text); border-color: var(--line-strong); }
-.topnav .nav-search.active { background: var(--green-bg); color: var(--green); border-color: var(--green-line); }
-.nav-kbd { display: inline-flex; align-items: center; justify-content: center; height: 17px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--muted-2); font: 600 10.5px/1 var(--mono); }
 .nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); display: inline-block; margin-left: 2px; }
 .device-icon, .nav-icon { flex: none; display: inline-block; vertical-align: middle; }
 .topright { justify-self: end; display: flex; align-items: center; gap: 8px; --wails-draggable: no-drag; }

@@ -496,7 +496,7 @@ function renderTop() {
   $('#topnav').innerHTML = `
     <a href="#/device" class="${isDevice ? 'active' : ''}">${deviceIconSvg(18, isDevice)}<span>${t('nav_device')}</span></a>
     <a href="${libraryHash()}" class="${isPlays ? 'active' : ''}">${playsIconSvg(18, isPlays)}<span>${t('nav_plays')}</span></a>
-    <button type="button" class="nav-search${searchOpen || activeQ ? ' active' : ''}" data-action="open-search" aria-label="${esc(t('nav_search'))}">${searchIconSvg(16)}<span>${activeQ ? esc(activeQ) : t('nav_search')}</span>${activeQ ? '' : '<kbd class="nav-kbd">/</kbd>'}</button>
+    <button type="button" class="nav-search${searchOpen || activeQ ? ' active' : ''}" data-action="open-search" aria-label="${esc(t('nav_search'))}">${searchIconSvg(18)}<span>${activeQ ? esc(activeQ) : t('nav_search')}</span></button>
     <a href="#/me" class="${isMe ? 'active' : ''}">${meIconSvg(18, isMe)}<span>${t('nav_me')}</span>${hasUpdate ? '<span class="nav-dot"></span>' : ''}</a>`;
   renderTopRight();
 }
