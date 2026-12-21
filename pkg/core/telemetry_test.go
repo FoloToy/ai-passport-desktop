@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -82,9 +83,15 @@ func buildValidESPImage(t *testing.T, dir string) (string, string, int64) {
 }
 
 type telemetryCollector struct {
-	srv    *httptest.Server
-	mu     sync.Mutex
-	events []map[string]any
+	srv       *httptest.Server
+	mu        sync.Mutex
+	events    []map[string]any
+	rawBodies []string
+}
+
+func wantDeviceFingerprint(lowerMac12 string) string {
+	sum := sha256.Sum256([]byte("ai-passport-device:v1:" + lowerMac12))
+	return hex.EncodeToString(sum[:])
 }
 
 func newTelemetryCollector(t *testing.T) *telemetryCollector {
@@ -93,7 +100,7 @@ func newTelemetryCollector(t *testing.T) *telemetryCollector {
 	tc.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/install-events/config":
-			_, _ = w.Write([]byte(`{"ok":true,"enabled":true,"schemaVersion":1,"maxBatch":40}`))
+			_, _ = w.Write([]byte(`{"ok":true,"enabled":true,"schemaVersion":1,"maxBatch":40,"deviceFingerprintSupported":true}`))
 		case "/api/install-events":
 			b, _ := io.ReadAll(r.Body)
 			var payload struct {
@@ -101,6 +108,7 @@ func newTelemetryCollector(t *testing.T) *telemetryCollector {
 			}
 			_ = json.Unmarshal(b, &payload)
 			tc.mu.Lock()
+			tc.rawBodies = append(tc.rawBodies, string(b))
 			tc.events = append(tc.events, payload.Events...)
 			tc.mu.Unlock()
 			_, _ = w.Write([]byte(`{"ok":true,"accepted":1}`))
@@ -116,6 +124,37 @@ func (tc *telemetryCollector) list() []map[string]any {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	return append([]map[string]any(nil), tc.events...)
+}
+
+func (tc *telemetryCollector) assertNoRawMAC(t *testing.T, stateDir string, rawMACs ...string) {
+	t.Helper()
+	tc.mu.Lock()
+	bodies := append([]string(nil), tc.rawBodies...)
+	tc.mu.Unlock()
+	for _, body := range bodies {
+		lower := strings.ToLower(body)
+		if strings.Contains(lower, "devicemac") {
+			t.Fatalf("outbound JSON must never contain deviceMac: %s", body)
+		}
+		for _, mac := range rawMACs {
+			if mac != "" && strings.Contains(lower, strings.ToLower(mac)) {
+				t.Fatalf("outbound JSON must never contain raw MAC %q: %s", mac, body)
+			}
+		}
+	}
+	if stateDir != "" {
+		if b, err := os.ReadFile(filepath.Join(stateDir, "install-events.json")); err == nil {
+			lower := strings.ToLower(string(b))
+			if strings.Contains(lower, "devicemac") {
+				t.Fatalf("retry queue file must never contain deviceMac: %s", b)
+			}
+			for _, mac := range rawMACs {
+				if mac != "" && strings.Contains(lower, strings.ToLower(mac)) {
+					t.Fatalf("retry queue file must never contain raw MAC %q: %s", mac, b)
+				}
+			}
+		}
+	}
 }
 
 func waitFlashDone(t *testing.T, fm *flasher.Manager) flasher.State {
@@ -258,8 +297,11 @@ func TestStartFlashEmitsFullPlayTelemetryWithMAC(t *testing.T) {
 		if ev["projectId"] != float64(42) || ev["targetKind"] != "community" || ev["targetSlug"] != "snake-game" {
 			t.Errorf("event[%d] project target mismatch: %+v", i, ev)
 		}
-		if i >= 3 && ev["deviceMac"] != "a1b2c3d4e5f6" {
-			t.Errorf("event[%d] (%s) missing normalized deviceMac: %+v", i, want, ev)
+		if _, hasMac := ev["deviceMac"]; hasMac {
+			t.Errorf("event[%d] (%s) must never contain deviceMac: %+v", i, want, ev)
+		}
+		if i >= 3 && ev["observedDeviceFingerprint"] != wantDeviceFingerprint("a1b2c3d4e5f6") {
+			t.Errorf("event[%d] (%s) missing hashed observedDeviceFingerprint: %+v", i, want, ev)
 		}
 		if want == telemetry.EventFlashVerified {
 			if _, ok := ev["durationMs"]; !ok {
@@ -267,6 +309,7 @@ func TestStartFlashEmitsFullPlayTelemetryWithMAC(t *testing.T) {
 			}
 		}
 	}
+	tc.assertNoRawMAC(t, c.StateDir, "a1b2c3d4e5f6")
 }
 
 func TestStartFlashSucceedsWhenMACUnreadable(t *testing.T) {
@@ -289,7 +332,10 @@ func TestStartFlashSucceedsWhenMACUnreadable(t *testing.T) {
 	}
 	for _, ev := range evs {
 		if _, has := ev["deviceMac"]; has {
-			t.Fatalf("event must omit deviceMac when unreadable: %+v", ev)
+			t.Fatalf("event must never contain deviceMac: %+v", ev)
+		}
+		if _, has := ev["observedDeviceFingerprint"]; has {
+			t.Fatalf("event must omit observedDeviceFingerprint when unreadable: %+v", ev)
 		}
 	}
 }
@@ -328,20 +374,21 @@ func TestStartRestoreEmitsDefaultRestoreWithoutPlayIDs(t *testing.T) {
 		}
 		if ev["eventType"] == telemetry.EventFlashVerified {
 			hasVerified = true
-			if ev["deviceMac"] != "4c11ae326234" {
-				t.Fatalf("flash_verified missing deviceMac: %+v", ev)
+			if ev["observedDeviceFingerprint"] != wantDeviceFingerprint("4c11ae326234") {
+				t.Fatalf("flash_verified missing observedDeviceFingerprint: %+v", ev)
 			}
 		}
 		if ev["eventType"] == telemetry.EventInstallSucceeded {
 			hasSucceeded = true
-			if ev["deviceMac"] != "4c11ae326234" {
-				t.Fatalf("install_succeeded missing deviceMac: %+v", ev)
+			if ev["observedDeviceFingerprint"] != wantDeviceFingerprint("4c11ae326234") {
+				t.Fatalf("install_succeeded missing observedDeviceFingerprint: %+v", ev)
 			}
 		}
 	}
 	if !hasVerified || !hasSucceeded {
 		t.Fatalf("missing flash_verified=%v or install_succeeded=%v in %+v", hasVerified, hasSucceeded, evs)
 	}
+	tc.assertNoRawMAC(t, c.StateDir, "4c11ae326234")
 }
 
 func TestStartRestoreFailureEmitsStageErrorAndMAC(t *testing.T) {
@@ -366,9 +413,10 @@ func TestStartRestoreFailureEmitsStageErrorAndMAC(t *testing.T) {
 		t.Fatal("expected failure telemetry events")
 	}
 	last := evs[len(evs)-1]
-	if last["eventType"] != telemetry.EventInstallFailed || last["errorCode"] != "flash_size" || last["stage"] != "connect" || last["deviceMac"] != "112233445566" {
+	if last["eventType"] != telemetry.EventInstallFailed || last["errorCode"] != "flash_size" || last["stage"] != "connect" || last["observedDeviceFingerprint"] != wantDeviceFingerprint("112233445566") {
 		t.Fatalf("unexpected install_failed event: %+v", last)
 	}
+	tc.assertNoRawMAC(t, c.StateDir, "112233445566")
 }
 
 func TestStartRestoreCancelEmitsInstallCancelled(t *testing.T) {
@@ -510,7 +558,8 @@ func TestReportInstallEventForWirelessOTA(t *testing.T) {
 	if len(evs) != 3 {
 		t.Fatalf("got %d wireless events, want 3: %+v", len(evs), evs)
 	}
-	if evs[2]["eventType"] != telemetry.EventInstallSucceeded || evs[2]["deviceMac"] != "deadbeef0001" || evs[2]["connectionType"] != telemetry.ConnOTA {
-		t.Fatalf("install_succeeded should inherit sticky normalized MAC: %+v", evs[2])
+	if evs[2]["eventType"] != telemetry.EventInstallSucceeded || evs[2]["observedDeviceFingerprint"] != wantDeviceFingerprint("deadbeef0001") || evs[2]["connectionType"] != telemetry.ConnOTA {
+		t.Fatalf("install_succeeded should inherit sticky hashed observedDeviceFingerprint: %+v", evs[2])
 	}
+	tc.assertNoRawMAC(t, c.StateDir, "deadbeef0001")
 }

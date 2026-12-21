@@ -2,6 +2,8 @@ package telemetry
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -23,26 +25,34 @@ var (
 		"events":         true,
 	}
 	strictEventKeys = map[string]bool{
-		"eventId":        true,
-		"attemptId":      true,
-		"eventType":      true,
-		"occurredAt":     true,
-		"entrySurface":   true,
-		"projectId":      true,
-		"targetKind":     true,
-		"targetSlug":     true,
-		"connectionType": true,
-		"deviceMac":      true,
-		"stage":          true,
-		"errorCode":      true,
-		"durationMs":     true,
+		"eventId":                   true,
+		"attemptId":                 true,
+		"eventType":                 true,
+		"occurredAt":                true,
+		"entrySurface":              true,
+		"projectId":                 true,
+		"targetKind":                true,
+		"targetSlug":                true,
+		"connectionType":            true,
+		"observedDeviceFingerprint": true,
+		"stage":                     true,
+		"errorCode":                 true,
+		"durationMs":                true,
 	}
 	clientHeaderRe = regexp.MustCompile(`^desktop/[A-Za-z0-9._+-]{1,32}$`)
 	occurredAtRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`)
 )
 
+func wantFingerprint(lowerMac12 string) string {
+	sum := sha256.Sum256([]byte("ai-passport-device:v1:" + lowerMac12))
+	return hex.EncodeToString(sum[:])
+}
+
 func assertStrictBatchJSON(t *testing.T, raw []byte) (string, []map[string]any) {
 	t.Helper()
+	if strings.Contains(string(raw), "deviceMac") {
+		t.Fatalf("outbound payload must never contain deviceMac: %s", raw)
+	}
 	var top map[string]any
 	if err := json.Unmarshal(raw, &top); err != nil {
 		t.Fatalf("invalid batch json: %v (%s)", err, raw)
@@ -74,8 +84,11 @@ func assertStrictBatchJSON(t *testing.T, raw []byte) (string, []map[string]any) 
 		if occ, ok := ev["occurredAt"].(string); ok && !occurredAtRe.MatchString(occ) {
 			t.Fatalf("invalid occurredAt %q", occ)
 		}
-		if mac, ok := ev["deviceMac"].(string); ok && !validMACPattern.MatchString(mac) {
-			t.Fatalf("invalid deviceMac %q", mac)
+		if _, hasMac := ev["deviceMac"]; hasMac {
+			t.Fatalf("outbound event must never contain deviceMac: %v", ev)
+		}
+		if fp, ok := ev["observedDeviceFingerprint"].(string); ok && !validFingerprintPattern.MatchString(fp) {
+			t.Fatalf("invalid observedDeviceFingerprint %q", fp)
 		}
 		_, hasKind := ev["targetKind"]
 		_, hasSlug := ev["targetSlug"]
@@ -116,19 +129,47 @@ func TestNormalizeMAC(t *testing.T) {
 	}
 }
 
+func TestDeviceFingerprint(t *testing.T) {
+	want := wantFingerprint("a1b2c3d4e5f6")
+	for _, in := range []string{"a1:b2:c3:d4:e5:f6", "A1-B2-C3-D4-E5-F6", "  A1B2 C3D4 E5F6 \n", "a1b2c3d4e5f6"} {
+		got := DeviceFingerprint(in)
+		if got != want {
+			t.Errorf("DeviceFingerprint(%q) = %q, want %q", in, got, want)
+		}
+		if !validFingerprintPattern.MatchString(got) {
+			t.Errorf("DeviceFingerprint(%q) does not match 64-hex pattern: %q", in, got)
+		}
+		if strings.Contains(got, "a1b2c3d4e5f6") {
+			t.Errorf("DeviceFingerprint(%q) leaked raw MAC: %q", in, got)
+		}
+	}
+	for _, bad := range []string{"", "aa:bb:cc", "a1b2c3d4e5g6", "a1b2c3d4e5f600"} {
+		if got := DeviceFingerprint(bad); got != "" {
+			t.Errorf("DeviceFingerprint(%q) = %q, want empty", bad, got)
+		}
+	}
+	if got := NormalizeFingerprint("  " + strings.ToUpper(want) + " "); got != want {
+		t.Errorf("NormalizeFingerprint(upper) = %q, want %q", got, want)
+	}
+	if got := NormalizeFingerprint("a1b2c3d4e5f6"); got != "" {
+		t.Errorf("NormalizeFingerprint(raw MAC) = %q, want empty", got)
+	}
+}
+
 func TestTargetAndSanitizeRules(t *testing.T) {
 	// Default restore strips projectId/targetKind/targetSlug.
 	id := int64(42)
+	fp := DeviceFingerprint("AA:BB:CC:11:22:33")
 	ev, ok := SanitizeEvent(Event{
-		EventID:        "evt_0000000000000001",
-		AttemptID:      "att_0000000000000001",
-		EventType:      EventFlashVerified,
-		EntrySurface:   SurfaceDefaultRestore,
-		ProjectID:      &id,
-		TargetKind:     "community",
-		TargetSlug:     "demo",
-		ConnectionType: ConnSerial,
-		DeviceMac:      "AA:BB:CC:11:22:33",
+		EventID:                   "evt_0000000000000001",
+		AttemptID:                 "att_0000000000000001",
+		EventType:                 EventFlashVerified,
+		EntrySurface:              SurfaceDefaultRestore,
+		ProjectID:                 &id,
+		TargetKind:                "community",
+		TargetSlug:                "demo",
+		ConnectionType:            ConnSerial,
+		ObservedDeviceFingerprint: strings.ToUpper(fp),
 	})
 	if !ok {
 		t.Fatal("default_restore event should be valid")
@@ -136,8 +177,20 @@ func TestTargetAndSanitizeRules(t *testing.T) {
 	if ev.ProjectID != nil || ev.TargetKind != "" || ev.TargetSlug != "" {
 		t.Fatalf("default_restore must clear play fields: %+v", ev)
 	}
-	if ev.DeviceMac != "aabbcc112233" {
-		t.Fatalf("deviceMac = %q", ev.DeviceMac)
+	if ev.ObservedDeviceFingerprint != wantFingerprint("aabbcc112233") {
+		t.Fatalf("observedDeviceFingerprint = %q, want %q", ev.ObservedDeviceFingerprint, wantFingerprint("aabbcc112233"))
+	}
+
+	// Raw MAC passed directly into ObservedDeviceFingerprint must be stripped (never transmitted).
+	evRaw, ok := SanitizeEvent(Event{
+		EventID:                   "evt_0000000000000003",
+		AttemptID:                 "att_0000000000000003",
+		EventType:                 EventFlashVerified,
+		EntrySurface:              SurfaceDefaultRestore,
+		ObservedDeviceFingerprint: "aabbcc112233",
+	})
+	if !ok || evRaw.ObservedDeviceFingerprint != "" {
+		t.Fatalf("raw MAC must be stripped from ObservedDeviceFingerprint: ok=%v %+v", ok, evRaw)
 	}
 
 	// Paired targetKind / targetSlug rule: unpaired is dropped; projectId alone still valid.
@@ -278,12 +331,19 @@ func TestConfigGatingHeadersDedupeAndAnonymousVsAuth(t *testing.T) {
 	if gotInst != instID || len(evs1) != 5 {
 		t.Fatalf("batch 1 unexpected: inst=%q len=%d evs=%+v", gotInst, len(evs1), evs1)
 	}
-	if _, hasMac := evs1[0]["deviceMac"]; hasMac {
-		t.Fatalf("install_clicked before MAC read should omit deviceMac: %+v", evs1[0])
+	if strings.Contains(strings.ToLower(string(batches[0])), "aabbccddeeff") {
+		t.Fatalf("batch 1 leaked raw MAC: %s", batches[0])
 	}
+	if _, hasFP := evs1[0]["observedDeviceFingerprint"]; hasFP {
+		t.Fatalf("install_clicked before MAC read should omit observedDeviceFingerprint: %+v", evs1[0])
+	}
+	wantFP1 := wantFingerprint("aabbccddeeff")
 	for _, ev := range evs1[1:] {
-		if ev["deviceMac"] != "aabbccddeeff" {
-			t.Fatalf("expected normalized deviceMac on %v: %+v", ev["eventType"], ev)
+		if ev["observedDeviceFingerprint"] != wantFP1 {
+			t.Fatalf("expected observedDeviceFingerprint=%s on %v: %+v", wantFP1, ev["eventType"], ev)
+		}
+		if _, hasMac := ev["deviceMac"]; hasMac {
+			t.Fatalf("outbound event must not contain deviceMac: %+v", ev)
 		}
 		if ev["projectId"] != float64(42) || ev["targetKind"] != "community" || ev["targetSlug"] != "demo-play" {
 			t.Fatalf("play target mismatch: %+v", ev)
@@ -294,9 +354,99 @@ func TestConfigGatingHeadersDedupeAndAnonymousVsAuth(t *testing.T) {
 	if got := headers[1].Get("Authorization"); got != "Bearer session_secret_tok" {
 		t.Fatalf("signed-in batch Authorization = %q", got)
 	}
+	if strings.Contains(strings.ToLower(string(batches[1])), "112233445566") {
+		t.Fatalf("batch 2 leaked raw MAC: %s", batches[1])
+	}
 	_, evs2 := assertStrictBatchJSON(t, batches[1])
-	if len(evs2) != 3 || evs2[0]["entrySurface"] != SurfaceDefaultRestore || evs2[1]["deviceMac"] != "112233445566" {
+	wantFP2 := wantFingerprint("112233445566")
+	if len(evs2) != 3 || evs2[0]["entrySurface"] != SurfaceDefaultRestore || evs2[1]["observedDeviceFingerprint"] != wantFP2 {
 		t.Fatalf("batch 2 unexpected: %+v", evs2)
+	}
+}
+
+func TestRetryQueueFileNeverStoresRawMACAndConfigFingerprintGating(t *testing.T) {
+	// 1. Offline queue persistence must store only observedDeviceFingerprint, NEVER raw MAC or deviceMac.
+	stateDir := t.TempDir()
+	// Also verify legacy state files containing "deviceMac" are scrubbed on startup.
+	legacyJSON := `{"installationId":"inst_0000000000000001","queue":[{"origin":"http://127.0.0.1:1","queuedAt":"2026-12-21T10:00:00Z","event":{"eventId":"legacy_evt_000000000001","attemptId":"legacy_att_000000000001","eventType":"install_clicked","entrySurface":"default_restore","deviceMac":"cafebabe1234"}}]}`
+	stateFile := filepath.Join(stateDir, "install-events.json")
+	if err := os.WriteFile(stateFile, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := New(Config{
+		StateDir:      stateDir,
+		AppVersion:    "0.10.9",
+		Origin:        func() string { return "http://127.0.0.1:1" },
+		Now:           func() time.Time { return time.Date(2026, 12, 21, 10, 5, 0, 0, time.UTC) },
+		FlushInterval: 10 * time.Second,
+	})
+	att := tr.NewAttempt(TargetForDefaultRestore(ConnSerial))
+	att.SetDeviceMAC("DE:AD:BE:EF:12:34")
+	att.Emit(EventFlashVerified)
+	att.Emit(EventInstallSucceeded, WithDeviceMAC("99:88:77:66:55:44"))
+
+	rawState, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatalf("read state file: %v", err)
+	}
+	lowerState := strings.ToLower(string(rawState))
+	for _, forbidden := range []string{"devicemac", "deadbeef1234", "998877665544", "cafebabe1234"} {
+		if strings.Contains(lowerState, forbidden) {
+			t.Fatalf("retry queue file %s must never contain %q: %s", stateFile, forbidden, rawState)
+		}
+	}
+	if !strings.Contains(lowerState, wantFingerprint("deadbeef1234")) || !strings.Contains(lowerState, wantFingerprint("998877665544")) {
+		t.Fatalf("retry queue file missing hashed observedDeviceFingerprint: %s", rawState)
+	}
+	tr.Close()
+
+	// 2. When backend explicitly advertises deviceFingerprintSupported=false, omit observedDeviceFingerprint
+	// (and still never send deviceMac or raw MAC).
+	var gotBody []byte
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/install-events/config":
+			_, _ = w.Write([]byte(`{"ok":true,"enabled":true,"schemaVersion":1,"maxBatch":40,"deviceFingerprintSupported":false}`))
+		case "/api/install-events":
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			gotBody = b
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true,"accepted":1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tr2 := New(Config{
+		AppVersion:    "0.10.9",
+		Origin:        func() string { return srv.URL },
+		FlushInterval: 10 * time.Millisecond,
+	})
+	defer tr2.Close()
+
+	att2 := tr2.NewAttempt(TargetForDefaultRestore(ConnSerial))
+	att2.SetDeviceMAC("AA:BB:CC:DD:EE:FF")
+	att2.Emit(EventInstallSucceeded)
+	tr2.Flush(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotBody) == 0 {
+		t.Fatal("expected POST body")
+	}
+	_, evs := assertStrictBatchJSON(t, gotBody)
+	if len(evs) != 1 {
+		t.Fatalf("got %d events, want 1", len(evs))
+	}
+	if _, hasFP := evs[0]["observedDeviceFingerprint"]; hasFP {
+		t.Fatalf("observedDeviceFingerprint must be omitted when deviceFingerprintSupported=false: %+v", evs[0])
+	}
+	if strings.Contains(strings.ToLower(string(gotBody)), "aabbccddeeff") {
+		t.Fatalf("body leaked raw MAC: %s", gotBody)
 	}
 }
 

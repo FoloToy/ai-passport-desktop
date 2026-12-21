@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -243,6 +245,7 @@ func TestTelemetryEndpointReportsWithAuthOrAnonymous(t *testing.T) {
 	var gotAuth []string
 	var gotClient []string
 	var gotEvents []map[string]any
+	var gotBodies []string
 
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -252,7 +255,7 @@ func TestTelemetryEndpointReportsWithAuthOrAnonymous(t *testing.T) {
 			http.SetCookie(w, &http.Cookie{Name: "passport_session", Value: "sess_abc", Path: "/"})
 			_, _ = w.Write([]byte(`{"user":{"id":1}}`))
 		case "/api/install-events/config":
-			_, _ = w.Write([]byte(`{"ok":true,"enabled":true,"schemaVersion":1,"maxBatch":40}`))
+			_, _ = w.Write([]byte(`{"ok":true,"enabled":true,"schemaVersion":1,"maxBatch":40,"deviceFingerprintSupported":true}`))
 		case "/api/install-events":
 			b, _ := io.ReadAll(r.Body)
 			var payload struct {
@@ -262,6 +265,7 @@ func TestTelemetryEndpointReportsWithAuthOrAnonymous(t *testing.T) {
 			mu.Lock()
 			gotAuth = append(gotAuth, r.Header.Get("Authorization"))
 			gotClient = append(gotClient, r.Header.Get("X-AI-Passport-Client"))
+			gotBodies = append(gotBodies, string(b))
 			gotEvents = append(gotEvents, payload.Events...)
 			mu.Unlock()
 			_, _ = w.Write([]byte(`{"ok":true,"accepted":1}`))
@@ -322,7 +326,24 @@ func TestTelemetryEndpointReportsWithAuthOrAnonymous(t *testing.T) {
 	if gotAuth[0] != "" || gotAuth[1] != "Bearer sess_abc" {
 		t.Fatalf("Authorization headers = %v, want [\"\", \"Bearer sess_abc\"]", gotAuth)
 	}
-	if gotEvents[0]["deviceMac"] != "aabbcc112233" || gotEvents[0]["projectId"] != float64(55) {
+	sum := sha256.Sum256([]byte("ai-passport-device:v1:aabbcc112233"))
+	wantFP := hex.EncodeToString(sum[:])
+	if gotEvents[0]["observedDeviceFingerprint"] != wantFP || gotEvents[0]["projectId"] != float64(55) {
 		t.Fatalf("event 0 mismatch: %+v", gotEvents[0])
+	}
+	if gotEvents[1]["observedDeviceFingerprint"] != wantFP {
+		t.Fatalf("event 1 mismatch: %+v", gotEvents[1])
+	}
+	for _, body := range gotBodies {
+		lower := strings.ToLower(body)
+		if strings.Contains(lower, "devicemac") || strings.Contains(lower, "aabbcc112233") {
+			t.Fatalf("outbound JSON must never contain deviceMac or raw MAC: %s", body)
+		}
+	}
+	if rawState, err := os.ReadFile(filepath.Join(s.StateDir, "install-events.json")); err == nil {
+		lower := strings.ToLower(string(rawState))
+		if strings.Contains(lower, "devicemac") || strings.Contains(lower, "aabbcc112233") {
+			t.Fatalf("retry queue file must never contain deviceMac or raw MAC: %s", rawState)
+		}
 	}
 }

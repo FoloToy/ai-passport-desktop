@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -36,6 +37,8 @@ const (
 
 	// MaxQueueAge caps how long unsent events are retained before being pruned.
 	MaxQueueAge = 24 * time.Hour
+
+	deviceFingerprintPrefix = "ai-passport-device:v1:"
 
 	maxAttemptCache = 64
 )
@@ -69,15 +72,16 @@ const (
 )
 
 var (
-	validIDPattern      = regexp.MustCompile(`^[a-zA-Z0-9_-]{16,80}$`)
-	validSlugPattern    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,120}$`)
-	validSurfacePattern = regexp.MustCompile(`^[a-z0-9_-]{1,50}$`)
-	validStagePattern   = regexp.MustCompile(`^[a-z0-9_-]{1,30}$`)
-	validCodePattern    = regexp.MustCompile(`^[a-z0-9_-]{1,60}$`)
-	validMACPattern     = regexp.MustCompile(`^[a-f0-9]{12}$`)
-	validVersionPattern = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,32}$`)
-	invalidCodeChars    = regexp.MustCompile(`[^a-z0-9_-]+`)
-	invalidVersionChars = regexp.MustCompile(`[^A-Za-z0-9._+-]+`)
+	validIDPattern          = regexp.MustCompile(`^[a-zA-Z0-9_-]{16,80}$`)
+	validSlugPattern        = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,120}$`)
+	validSurfacePattern     = regexp.MustCompile(`^[a-z0-9_-]{1,50}$`)
+	validStagePattern       = regexp.MustCompile(`^[a-z0-9_-]{1,30}$`)
+	validCodePattern        = regexp.MustCompile(`^[a-z0-9_-]{1,60}$`)
+	validMACPattern         = regexp.MustCompile(`^[a-f0-9]{12}$`)
+	validFingerprintPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	validVersionPattern     = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,32}$`)
+	invalidCodeChars        = regexp.MustCompile(`[^a-z0-9_-]+`)
+	invalidVersionChars     = regexp.MustCompile(`[^A-Za-z0-9._+-]+`)
 
 	allowedEventTypes = map[string]bool{
 		EventInstallClicked:   true,
@@ -113,19 +117,19 @@ var (
 // Event matches the exact strict JSON contract of POST /api/install-events.
 // Never add extra JSON fields: the backend rejects unknown keys.
 type Event struct {
-	EventID        string `json:"eventId"`
-	AttemptID      string `json:"attemptId"`
-	EventType      string `json:"eventType"`
-	OccurredAt     string `json:"occurredAt,omitempty"`
-	EntrySurface   string `json:"entrySurface"`
-	ProjectID      *int64 `json:"projectId,omitempty"`
-	TargetKind     string `json:"targetKind,omitempty"`
-	TargetSlug     string `json:"targetSlug,omitempty"`
-	ConnectionType string `json:"connectionType,omitempty"`
-	DeviceMac      string `json:"deviceMac,omitempty"`
-	Stage          string `json:"stage,omitempty"`
-	ErrorCode      string `json:"errorCode,omitempty"`
-	DurationMs     *int64 `json:"durationMs,omitempty"`
+	EventID                   string `json:"eventId"`
+	AttemptID                 string `json:"attemptId"`
+	EventType                 string `json:"eventType"`
+	OccurredAt                string `json:"occurredAt,omitempty"`
+	EntrySurface              string `json:"entrySurface"`
+	ProjectID                 *int64 `json:"projectId,omitempty"`
+	TargetKind                string `json:"targetKind,omitempty"`
+	TargetSlug                string `json:"targetSlug,omitempty"`
+	ConnectionType            string `json:"connectionType,omitempty"`
+	ObservedDeviceFingerprint string `json:"observedDeviceFingerprint,omitempty"`
+	Stage                     string `json:"stage,omitempty"`
+	ErrorCode                 string `json:"errorCode,omitempty"`
+	DurationMs                *int64 `json:"durationMs,omitempty"`
 }
 
 type batchPayload struct {
@@ -134,10 +138,11 @@ type batchPayload struct {
 }
 
 type configResponse struct {
-	OK            bool `json:"ok"`
-	Enabled       bool `json:"enabled"`
-	SchemaVersion int  `json:"schemaVersion"`
-	MaxBatch      int  `json:"maxBatch"`
+	OK                         bool  `json:"ok"`
+	Enabled                    bool  `json:"enabled"`
+	SchemaVersion              int   `json:"schemaVersion"`
+	MaxBatch                   int   `json:"maxBatch"`
+	DeviceFingerprintSupported *bool `json:"deviceFingerprintSupported,omitempty"`
 }
 
 // Target identifies what is being installed for an attempt.
@@ -221,11 +226,12 @@ type persistedState struct {
 }
 
 type originConfigState struct {
-	checked   bool
-	enabled   bool
-	maxBatch  int
-	nextCheck time.Time
-	failures  int
+	checked                    bool
+	enabled                    bool
+	maxBatch                   int
+	deviceFingerprintSupported bool
+	nextCheck                  time.Time
+	failures                   int
 }
 
 // Tracker buffers, validates, and delivers install-events in the background.
@@ -366,17 +372,18 @@ func (t *Tracker) Flush(ctx context.Context) {
 type EventOption func(*eventFields)
 
 type eventFields struct {
-	deviceMac  string
-	stage      string
-	errorCode  string
-	durationMs *int64
+	deviceFingerprint string
+	stage             string
+	errorCode         string
+	durationMs        *int64
 }
 
-// WithDeviceMAC attaches a device MAC (normalized and validated before inclusion).
+// WithDeviceMAC hashes a device MAC locally into observedDeviceFingerprint.
+// Raw MACs are never stored in queued events or transmitted.
 func WithDeviceMAC(raw string) EventOption {
 	return func(f *eventFields) {
-		if m := NormalizeMAC(raw); m != "" {
-			f.deviceMac = m
+		if fp := DeviceFingerprint(raw); fp != "" {
+			f.deviceFingerprint = fp
 		}
 	}
 }
@@ -420,11 +427,11 @@ type Attempt struct {
 	attemptID string
 	target    Target
 
-	mu             sync.Mutex
-	deviceMac      string
-	emitted        map[string]bool
-	closed         bool
-	flashStartedAt time.Time
+	mu                sync.Mutex
+	deviceFingerprint string
+	emitted           map[string]bool
+	closed            bool
+	flashStartedAt    time.Time
 }
 
 // NewAttempt starts a new install attempt with a fresh random attemptId.
@@ -491,18 +498,19 @@ func (a *Attempt) AttemptID() string {
 	return a.attemptID
 }
 
-// SetDeviceMAC records the device's 12-hex MAC on this attempt so all subsequent
-// events automatically carry deviceMac. Invalid values are ignored silently.
+// SetDeviceMAC hashes the device's 12-hex MAC locally into observedDeviceFingerprint
+// on this attempt so all subsequent events automatically carry the hashed fingerprint.
+// Invalid values are ignored silently; the raw MAC is never stored or transmitted.
 func (a *Attempt) SetDeviceMAC(raw string) {
 	if a == nil {
 		return
 	}
-	mac := NormalizeMAC(raw)
-	if mac == "" {
+	fp := DeviceFingerprint(raw)
+	if fp == "" {
 		return
 	}
 	a.mu.Lock()
-	a.deviceMac = mac
+	a.deviceFingerprint = fp
 	a.mu.Unlock()
 }
 
@@ -558,10 +566,10 @@ func (a *Attempt) Emit(eventType string, opts ...EventOption) {
 		a.mu.Unlock()
 		return
 	}
-	if fields.deviceMac != "" {
-		a.deviceMac = fields.deviceMac
+	if fields.deviceFingerprint != "" {
+		a.deviceFingerprint = fields.deviceFingerprint
 	}
-	mac := a.deviceMac
+	fp := a.deviceFingerprint
 	a.emitted[eventType] = true
 	if terminalEventTypes[eventType] {
 		a.closed = true
@@ -569,16 +577,16 @@ func (a *Attempt) Emit(eventType string, opts ...EventOption) {
 	a.mu.Unlock()
 
 	ev := Event{
-		EventID:        randomHexID(),
-		AttemptID:      a.attemptID,
-		EventType:      eventType,
-		OccurredAt:     a.tracker.nowFn().UTC().Format(time.RFC3339),
-		EntrySurface:   a.target.EntrySurface,
-		ConnectionType: a.target.ConnectionType,
-		DeviceMac:      mac,
-		Stage:          fields.stage,
-		ErrorCode:      fields.errorCode,
-		DurationMs:     fields.durationMs,
+		EventID:                   randomHexID(),
+		AttemptID:                 a.attemptID,
+		EventType:                 eventType,
+		OccurredAt:                a.tracker.nowFn().UTC().Format(time.RFC3339),
+		EntrySurface:              a.target.EntrySurface,
+		ConnectionType:            a.target.ConnectionType,
+		ObservedDeviceFingerprint: fp,
+		Stage:                     fields.stage,
+		ErrorCode:                 fields.errorCode,
+		DurationMs:                fields.durationMs,
 	}
 	if a.target.EntrySurface != SurfaceDefaultRestore {
 		if a.target.ProjectID > 0 {
@@ -632,7 +640,7 @@ func SanitizeEvent(ev Event) (Event, bool) {
 		}
 	}
 	ev.ConnectionType = NormalizeConnectionType(ev.ConnectionType)
-	ev.DeviceMac = NormalizeMAC(ev.DeviceMac)
+	ev.ObservedDeviceFingerprint = NormalizeFingerprint(ev.ObservedDeviceFingerprint)
 	if ev.Stage != "" {
 		ev.Stage = NormalizeStage(ev.Stage)
 	}
@@ -699,6 +707,28 @@ func NormalizeMAC(raw string) string {
 	}
 	s := b.String()
 	if !validMACPattern.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
+// DeviceFingerprint returns the privacy-preserving SHA-256 hex digest for a
+// device MAC ("ai-passport-device:v1:" + normalized 12-hex lowercase MAC).
+// Returns "" if raw is not a valid 12-hex MAC.
+func DeviceFingerprint(raw string) string {
+	mac := NormalizeMAC(raw)
+	if mac == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(deviceFingerprintPrefix + mac))
+	return hex.EncodeToString(sum[:])
+}
+
+// NormalizeFingerprint validates and lowercases a 64-char hex device fingerprint.
+// Raw MACs are rejected so unhashed hardware identifiers are never stored or sent.
+func NormalizeFingerprint(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if !validFingerprintPattern.MatchString(s) {
 		return ""
 	}
 	return s
@@ -1073,6 +1103,14 @@ func (t *Tracker) flushOrigin(ctx context.Context, origin string, force bool) {
 		if len(batch) == 0 {
 			return
 		}
+		if !cfg.deviceFingerprintSupported {
+			stripped := make([]Event, len(batch))
+			for i, ev := range batch {
+				ev.ObservedDeviceFingerprint = ""
+				stripped[i] = ev
+			}
+			batch = stripped
+		}
 		outcome, retryAfter := t.postBatch(ctx, origin, installID, batch)
 		switch outcome {
 		case postSuccess:
@@ -1127,10 +1165,19 @@ func (t *Tracker) fetchConfig(parent context.Context, origin string) *originConf
 	if maxBatch <= 0 || maxBatch > DefaultMaxBatch {
 		maxBatch = DefaultMaxBatch
 	}
+	fpSupported := true
+	if parsed.DeviceFingerprintSupported != nil {
+		fpSupported = *parsed.DeviceFingerprintSupported
+	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	st := &originConfigState{checked: true, enabled: enabled, maxBatch: maxBatch}
+	st := &originConfigState{
+		checked:                    true,
+		enabled:                    enabled,
+		maxBatch:                   maxBatch,
+		deviceFingerprintSupported: fpSupported,
+	}
 	t.configs[origin] = st
 	return st
 }
