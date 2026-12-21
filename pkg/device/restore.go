@@ -231,9 +231,16 @@ func (j *restoreJob) identify(d Device) (string, string, error) {
 	}
 	mac, err := d.MAC()
 	if err != nil {
-		return "", "", j.fail("read MAC", err)
+		if j.mode == "backup" {
+			return "", "", j.fail("read MAC", err)
+		}
+		mac = ""
 	}
-	j.log("ESP32-C3 locked on %s, MAC %s", j.port, mac)
+	if mac != "" {
+		j.log("ESP32-C3 locked on %s, MAC %s", j.port, mac)
+	} else {
+		j.log("ESP32-C3 locked on %s", j.port)
+	}
 	return chip, mac, nil
 }
 
@@ -279,7 +286,9 @@ func (j *restoreJob) resolveRestoreFirmware(mac string, offlineSegs []esp.Segmen
 		target = explicit
 		j.log("Selected default firmware edition: %s", target)
 	} else {
-		product = factory.LookupProduct(ctx, j.httpClient, j.onlineOrigin, "", sn)
+		if sn != "" {
+			product = factory.LookupProduct(ctx, j.httpClient, j.onlineOrigin, "", sn)
+		}
 		target = factory.ResolveVariant(product, factory.IsIntlOrigin(j.onlineOrigin))
 		j.log("Detected device edition %q -> firmware variant %s", product, target)
 	}
@@ -316,12 +325,16 @@ func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult
 	if err != nil {
 		return restoreResult{}, err
 	}
-	session, err := j.session(time.Now().Format("20060102-150405")+"-"+strings.ReplaceAll(mac, ":", ""), "factory-restore.log")
+	macFolder := strings.ReplaceAll(mac, ":", "")
+	if macFolder == "" {
+		macFolder = "unknown"
+	}
+	session, err := j.session(time.Now().Format("20060102-150405")+"-"+macFolder, "factory-restore.log")
 	if err != nil {
 		return restoreResult{}, err
 	}
 
-	j.stage("checking")
+	j.emit(Event{Type: "stage", Stage: "checking", MAC: mac})
 	secureBoot, encryption, err := d.Security()
 	if err != nil {
 		return restoreResult{}, coded("secure", "Could not confirm the security settings: %v", err)

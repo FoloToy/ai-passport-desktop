@@ -595,9 +595,62 @@ async function wirelessCheck() {
     wi.plan = await api('wireless/plan', { slug: p.slug, ...caps });
   } catch (e) {
     wi.planError = e.code ? errText(e.code, e.message) + (e.code === 'wireless_image' ? ` (${e.message})` : '') : bleMsg(e);
+    if (e && ['wireless_app_big', 'wireless_space', 'wireless_image', 'no_firmware'].includes(e.code)) {
+      const attemptId = newInstallAttemptId();
+      const mac = (BL.inst && BL.inst.info && BL.inst.info.sn) || '';
+      reportWirelessEvent(attemptId, p.slug, 'install_clicked', mac);
+      reportWirelessEvent(attemptId, p.slug, 'install_blocked', mac, { stage: 'verify', errorCode: e.code });
+    }
   }
   wi.checking = false; wi.fetching = false;
   bleChanged();
+}
+
+function newInstallAttemptId() {
+  try {
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    return Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return (Date.now().toString(16) + Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2)).slice(0, 32);
+  }
+}
+
+function classifyWirelessError(e, failedAt) {
+  const code = e && typeof e.code === 'string' ? e.code : '';
+  const fallbackStage = failedAt === 'installing' ? 'write' : 'connect';
+  switch (code) {
+    case 'wifi_not_ready': return { stage: 'connect', errorCode: 'wifi_not_ready' };
+    case 'disconnected': return { stage: fallbackStage, errorCode: 'ble_disconnected' };
+    case 'timeout': return { stage: fallbackStage, errorCode: 'ota_timeout' };
+    case 'ota_error_1': return { stage: 'connect', errorCode: 'ota_wifi_error' };
+    case 'ota_error_2': return { stage: 'download', errorCode: 'ota_size_error' };
+    case 'ota_error_3': return { stage: 'write', errorCode: 'ota_offset_error' };
+    case 'ota_error_4': return { stage: 'write', errorCode: 'ota_download_write' };
+    case 'ota_error_5': return { stage: 'verify', errorCode: 'ota_verify_failed' };
+    case 'ota_error_6': return { stage: 'verify', errorCode: 'ota_invalid_image' };
+    case 'unavailable':
+    case 'not_found':
+    case 'connect':
+      return { stage: 'connect', errorCode: 'ble_' + code };
+    default:
+      return { stage: fallbackStage, errorCode: 'ota_failed' };
+  }
+}
+
+function reportWirelessEvent(attemptId, slug, eventType, mac, extra = {}) {
+  if (!slug || !attemptId) return;
+  try {
+    api('telemetry/install-event', {
+      attemptId,
+      slug,
+      entrySurface: 'desktop_library',
+      connectionType: 'ota',
+      eventType,
+      deviceMac: mac || '',
+      ...extra,
+    }).catch(() => {});
+  } catch { /* non-blocking telemetry */ }
 }
 
 async function wirelessStart() {
@@ -607,9 +660,22 @@ async function wirelessStart() {
   const p = S.bySlug.get(wi.slug);
   Object.assign(wi, { phase: 'sending', percent: 0, error: '' });
   bleChanged();
+  const attemptId = newInstallAttemptId();
+  const mac = (inst.info && inst.info.sn) || '';
+  const slug = p ? p.slug : '';
+  reportWirelessEvent(attemptId, slug, 'install_clicked', mac);
+  reportWirelessEvent(attemptId, slug, 'device_selected', mac);
+  reportWirelessEvent(attemptId, slug, 'firmware_ready', mac);
+  let flashStarted = false;
+  let flashStartedAt = 0;
   try {
     const plan = wi.plan;
     await inst.client.install(plan.url, plan.size, plan.sha256, plan.appOffset, pct => {
+      if (!flashStarted) {
+        flashStarted = true;
+        flashStartedAt = Date.now();
+        reportWirelessEvent(attemptId, slug, 'flash_started', mac);
+      }
       wi.phase = 'installing'; wi.percent = pct;
       bleChanged();
     }, {
@@ -617,6 +683,15 @@ async function wirelessStart() {
       nonFfMask: plan.nonFfMask || 0,
       hasNonFfMask: !!plan.hasNonFfMask,
     });
+    if (!flashStarted) {
+      flashStarted = true;
+      flashStartedAt = Date.now();
+      reportWirelessEvent(attemptId, slug, 'flash_started', mac);
+    }
+    const durationMs = Math.max(0, Date.now() - flashStartedAt);
+    reportWirelessEvent(attemptId, slug, 'flash_verified', mac, { durationMs });
+    reportWirelessEvent(attemptId, slug, 'restart_requested', mac);
+    reportWirelessEvent(attemptId, slug, 'install_succeeded', mac);
     wi.phase = 'done'; wi.percent = 100;
     if (p) { bleRecordPlay(inst.id, p.title); recordInstall(p.slug); }
     // The device restarts into the new play.
@@ -626,6 +701,8 @@ async function wirelessStart() {
     wi.error = bleMsg(e);
     wi.failedAt = wi.phase;
     wi.phase = 'failed';
+    const { stage, errorCode } = classifyWirelessError(e, wi.failedAt);
+    reportWirelessEvent(attemptId, slug, 'install_failed', mac, { stage, errorCode });
   }
   bleChanged();
 }

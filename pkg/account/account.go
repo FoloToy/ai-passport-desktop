@@ -137,6 +137,25 @@ func (c *Client) SignOut() {
 	_ = os.Remove(c.path)
 }
 
+// SessionToken returns the active passport_session cookie value, or "" when anonymous.
+func (c *Client) SessionToken() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	jar, base := c.jar, c.base
+	c.mu.Unlock()
+	if jar == nil || base == nil {
+		return ""
+	}
+	for _, ck := range jar.Cookies(base) {
+		if ck.Name == "passport_session" && strings.TrimSpace(ck.Value) != "" {
+			return strings.TrimSpace(ck.Value)
+		}
+	}
+	return ""
+}
+
 var allowed = []*regexp.Regexp{
 	regexp.MustCompile(`^/api/session$`),
 	regexp.MustCompile(`^/api/me$`),

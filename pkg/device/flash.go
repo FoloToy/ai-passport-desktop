@@ -159,7 +159,10 @@ func flashImage(ctx context.Context, connect Connector, req Request, on func(Eve
 	}
 	mac, err := d.MAC()
 	if err != nil {
-		return coded("connect", "%v", err)
+		if req.ExpectMAC != "" {
+			return coded("connect", "%v", err)
+		}
+		mac = ""
 	}
 	baud := req.Baud
 	if baud == 0 {
@@ -335,7 +338,11 @@ func backupCardIDSegments(d Device, segs []esp.Segment, mac, dir string, on func
 	if status == "blank_ff" || status == "blank_00" || unchanged {
 		return
 	}
-	folder := filepath.Join(dir, "cardid", strings.ReplaceAll(mac, ":", ""))
+	macFolder := strings.ReplaceAll(mac, ":", "")
+	if macFolder == "" {
+		macFolder = "unknown"
+	}
+	folder := filepath.Join(dir, "cardid", macFolder)
 	if err = os.MkdirAll(folder, 0o755); err != nil {
 		on(Event{Type: "log", Message: clip("Could not back up cardid: " + err.Error())})
 		return

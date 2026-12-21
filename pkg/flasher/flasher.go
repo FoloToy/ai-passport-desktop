@@ -42,6 +42,16 @@ type State struct {
 	EndedAt   time.Time `json:"endedAt"`
 }
 
+// ProgressEvent notifies an optional Observer of job lifecycle transitions for
+// non-blocking telemetry without coupling flasher to any reporting backend.
+type ProgressEvent struct {
+	Kind      string       // "flash", "restore", or "backup"
+	Event     string       // "started", "firmware_ready", "device_event", "done", "failed", "cancelled"
+	Device    device.Event // populated when Event == "device_event"
+	Stage     string       // stage active when a failure or cancellation happened
+	ErrorCode string       // populated when Event == "failed"
+}
+
 type Job struct {
 	Slug   string
 	Port   string
@@ -53,6 +63,8 @@ type Job struct {
 	BackupDir string
 	// ExpectMAC is set when a full-flash backup is written back to its device.
 	ExpectMAC string
+	// Observer optionally receives job lifecycle transitions (must be non-blocking).
+	Observer func(ProgressEvent) `json:"-"`
 }
 
 // RestoreJob is a factory restore. The worker finds the device by itself.
@@ -65,6 +77,8 @@ type RestoreJob struct {
 	FullBackup   bool
 	// Backup only reads the device and saves its whole flash; nothing is written.
 	Backup bool
+	// Observer optionally receives job lifecycle transitions (must be non-blocking).
+	Observer func(ProgressEvent) `json:"-"`
 }
 
 type Runner interface {
@@ -108,6 +122,14 @@ func (m *Manager) Reset() {
 	}
 }
 
+func notifyObserver(obs func(ProgressEvent), ev ProgressEvent) {
+	if obs == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	obs(ev)
+}
+
 func (m *Manager) Start(job Job) error {
 	m.mu.Lock()
 	if m.state.Active {
@@ -118,6 +140,7 @@ func (m *Manager) Start(job Job) error {
 	m.cancel = cancel
 	m.state = State{Active: true, Kind: "flash", Slug: job.Slug, Port: job.Port, Stage: "checking", Logs: []string{}, StartedAt: time.Now()}
 	m.mu.Unlock()
+	notifyObserver(job.Observer, ProgressEvent{Kind: "flash", Event: "started", Stage: "checking"})
 	go m.run(ctx, job)
 	return nil
 }
@@ -140,20 +163,27 @@ func (m *Manager) StartRestore(job RestoreJob) error {
 	m.state = State{Active: true, Kind: kind, Stage: "preparing", Logs: []string{}, StartedAt: time.Now()}
 	stop := m.stop
 	m.mu.Unlock()
+	notifyObserver(job.Observer, ProgressEvent{Kind: kind, Event: "started", Stage: "preparing"})
 	go func() {
 		defer cancel()
+		on := func(ev device.Event) {
+			m.event(ev)
+			notifyObserver(job.Observer, ProgressEvent{Kind: kind, Event: "device_event", Device: ev})
+		}
 		err := m.runner.Restore(ctx, device.Request{
 			Command: command, FirmwareDir: job.FirmwareDir, OnlineOrigin: job.OnlineOrigin,
 			CacheDir: job.CacheDir, Variant: job.Variant, BackupDir: job.BackupDir, FullBackup: job.FullBackup,
-		}, m.event, stop)
+		}, on, stop)
 		var ce *device.CodedError
 		if errors.As(err, &ce) && ce.Code == "cancelled" {
 			m.mu.Lock()
+			prevStage := m.state.Stage
 			m.state.Active, m.state.Stage, m.state.Cancelling, m.state.EndedAt = false, "cancelled", false, time.Now()
 			m.mu.Unlock()
+			notifyObserver(job.Observer, ProgressEvent{Kind: kind, Event: "cancelled", Stage: prevStage})
 			return
 		}
-		m.finish(err)
+		m.finish(kind, err, job.Observer)
 	}()
 	return nil
 }
@@ -192,32 +222,40 @@ func (m *Manager) run(ctx context.Context, job Job) {
 		} else if errors.Is(err, firmware.ErrWrongChip) {
 			code = "image_chip"
 		}
-		m.fail(code, err)
+		m.fail("flash", code, err, job.Observer)
 		return
 	}
-	err = m.runner.Flash(ctx, device.Request{Port: job.Port, Image: job.Image, SHA256: job.SHA256, Size: job.Size, Baud: job.Baud, BackupDir: job.BackupDir, ExpectMAC: job.ExpectMAC}, m.event)
-	m.finish(err)
+	notifyObserver(job.Observer, ProgressEvent{Kind: "flash", Event: "firmware_ready", Stage: "checking"})
+	on := func(ev device.Event) {
+		m.event(ev)
+		notifyObserver(job.Observer, ProgressEvent{Kind: "flash", Event: "device_event", Device: ev})
+	}
+	err = m.runner.Flash(ctx, device.Request{Port: job.Port, Image: job.Image, SHA256: job.SHA256, Size: job.Size, Baud: job.Baud, BackupDir: job.BackupDir, ExpectMAC: job.ExpectMAC}, on)
+	m.finish("flash", err, job.Observer)
 }
 
-func (m *Manager) finish(err error) {
+func (m *Manager) finish(kind string, err error, obs func(ProgressEvent)) {
 	if err != nil {
 		code := "other"
 		var ce *device.CodedError
 		if errors.As(err, &ce) && ce.Code != "" {
 			code = ce.Code
 		}
-		m.fail(code, err)
+		m.fail(kind, code, err, obs)
 		return
 	}
 	m.mu.Lock()
 	m.state.Active, m.state.Stage, m.state.Percent, m.state.EndedAt = false, "done", 100, time.Now()
 	m.mu.Unlock()
+	notifyObserver(obs, ProgressEvent{Kind: kind, Event: "done", Stage: "done"})
 }
 
-func (m *Manager) fail(code string, err error) {
+func (m *Manager) fail(kind, code string, err error, obs func(ProgressEvent)) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	prevStage := m.state.Stage
 	m.state.Active, m.state.Stage, m.state.ErrorCode, m.state.Error, m.state.EndedAt = false, "failed", code, err.Error(), time.Now()
+	m.mu.Unlock()
+	notifyObserver(obs, ProgressEvent{Kind: kind, Event: "failed", Stage: prevStage, ErrorCode: code})
 }
 
 func (m *Manager) event(ev device.Event) {
