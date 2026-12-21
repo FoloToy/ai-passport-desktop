@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,22 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/firmware"
 	"github.com/FoloToy/ai-passport-desktop/pkg/library"
 )
+
+func parseRemote(mf *metaFile) *remotePlay {
+	if mf == nil {
+		return nil
+	}
+	raw := bytes.TrimSpace(mf.Remote)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil
+	}
+	var parsed remotePlay
+	if err := json.Unmarshal(raw, &parsed); err != nil || parsed.Slug == "" {
+		return nil
+	}
+	parsed.raw = append(json.RawMessage(nil), raw...)
+	return &parsed
+}
 
 // The community limits firmware downloads per IP. On HTTP 429 every firmware
 // worker pauses until the throttle expires; repeated refusals back off further.
@@ -170,7 +187,11 @@ func (m *Manager) fetchFirmware(ctx context.Context, lib library.Library, p *rem
 	if err := m.download(ctx, lib, fw.URL, lib.FirmwarePath(p.Slug), firmware.MaxSize, verify, false); err != nil {
 		return err
 	}
-	if err := m.updateMeta(lib, p.Slug, nil, func(l *localState) {
+	raw := p.raw
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw, _ = json.Marshal(p)
+	}
+	if err := m.updateMeta(lib, p.Slug, raw, func(l *localState) {
 		l.SHA256 = strings.ToLower(fw.SHA256)
 		l.FirmwareSize = fw.Size
 		l.RevisionID = p.RevisionID
@@ -204,13 +225,10 @@ func (m *Manager) FetchOne(root, slug string) error {
 	}
 	var p remotePlay
 	mf := readMeta(lib, slug)
-	if mf != nil {
-		if err := json.Unmarshal(mf.Remote, &p); err != nil {
-			return err
-		}
-		p.raw = mf.Remote
-	} else if cached := m.onlinePlay(slug); cached != nil {
+	if cached := m.onlinePlay(slug); cached != nil {
 		p = *cached
+	} else if parsed := parseRemote(mf); parsed != nil {
+		p = *parsed
 	} else {
 		return errors.New("play not found")
 	}
@@ -263,7 +281,16 @@ func (m *Manager) fetchAlone(lib library.Library, p *remotePlay) {
 		until := m.throttle.hit(ra)
 		m.fetch = FetchState{Slug: p.Slug, ErrorCode: CodeRateLimited, Error: err.Error(), ThrottledUntil: until}
 	case err != nil:
-		m.fetch = FetchState{Slug: p.Slug, ErrorCode: CodeNetwork, Error: err.Error()}
+		code := CodeNetwork
+		switch {
+		case errors.Is(err, firmware.ErrChecksum), errors.Is(err, firmware.ErrSize):
+			code = "checksum"
+		case errors.Is(err, firmware.ErrWrongChip):
+			code = "image_chip"
+		case errors.Is(err, firmware.ErrNotESP), errors.Is(err, firmware.ErrEmpty), errors.Is(err, firmware.ErrTooLarge):
+			code = "image"
+		}
+		m.fetch = FetchState{Slug: p.Slug, ErrorCode: code, Error: err.Error()}
 	default:
 		m.throttle.ok()
 		m.fetch = FetchState{Slug: p.Slug, Done: true}

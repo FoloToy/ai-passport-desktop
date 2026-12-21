@@ -2,12 +2,15 @@ package syncer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/FoloToy/ai-passport-desktop/pkg/library"
 )
@@ -175,5 +178,108 @@ func TestFetchOnlineIndexUsesBootstrapAndParallelPages(t *testing.T) {
 	}
 	if len(idx.Topics) != 1 || idx.Topics[0].Key != "must-play" || len(idx.Topics[0].IDs) != 1 {
 		t.Fatalf("unexpected topics: %+v", idx.Topics)
+	}
+}
+
+func TestFetchOnePrefersLiveOnlineOverStaleMetaAndPersistsRemote(t *testing.T) {
+	// Valid minimal ESP32-C3 header (magic 0xE9, chip_id 0x0005 at bytes 12..13).
+	newFW := make([]byte, 256)
+	newFW[0] = 0xE9
+	newFW[12] = 0x05
+	newFW[13] = 0x00
+	sum := sha256.Sum256(newFW)
+	newSHA := hex.EncodeToString(sum[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/plays":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"plays": []map[string]any{{
+					"id": 99, "slug": "updated-play", "revisionId": 200,
+					"title": map[string]string{"zh": "已更新玩法", "en": "Updated"}, "categoryKey": "games",
+					"firmware": map[string]any{
+						"available": true,
+						"size":      len(newFW),
+						"sha256":    newSHA,
+						"url":       "/api/download/community/updated-play",
+						"format":    "esp-merged-0x0",
+					},
+				}},
+				"pagination": map[string]any{"total": 1, "hasMore": false},
+			})
+		case "/api/download/community/updated-play":
+			_, _ = w.Write(newFW)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	lib := library.Library{Root: dir}
+	// Seed a STALE meta.json from an older offline sync (different size & SHA-256).
+	if err := os.MkdirAll(lib.PlayDir("updated-play"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staleMeta := `{"remote":{"id":99,"slug":"updated-play","revisionId":100,"firmware":{"available":true,"size":128,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","url":"/api/download/community/updated-play","format":"esp-merged-0x0"}},"local":{"revisionId":100,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","firmwareSize":128}}`
+	if err := os.WriteFile(lib.MetaPath("updated-play"), []byte(staleMeta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := New(NewClient(srv.URL, "0.10.10-test"))
+	idx, err := mgr.FetchOnlineIndex(context.Background(), lib)
+	if err != nil {
+		t.Fatalf("FetchOnlineIndex failed: %v", err)
+	}
+	if len(idx.Plays) != 1 || idx.Plays[0].Ready {
+		t.Fatalf("expected stale cached play to not be marked Ready, got %+v", idx.Plays)
+	}
+
+	if err := mgr.FetchOne(dir, "updated-play"); err != nil {
+		t.Fatalf("FetchOne failed: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		fs := mgr.Fetch()
+		if !fs.Running {
+			if !fs.Done {
+				t.Fatalf("FetchOne did not succeed: code=%s err=%s", fs.ErrorCode, fs.Error)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Verify persisted meta.json has non-null remote so FirmwareURL works even after clearing online cache.
+	mgr.ClearOnlineCache()
+	fwURL, err := mgr.FirmwareURL(dir, "updated-play")
+	if err != nil {
+		t.Fatalf("FirmwareURL failed after clearing online cache: %v", err)
+	}
+	if fwURL != srv.URL+"/api/download/community/updated-play" {
+		t.Fatalf("unexpected FirmwareURL: %s", fwURL)
+	}
+}
+
+func TestClientAbsoluteAllowsTrustedCDNAndRefusesOffSite(t *testing.T) {
+	cn := NewClient("https://ai-passport.folotoy.cn", "test")
+	for _, ref := range []string{
+		"/api/download/community/demo",
+		"https://cdn-passport.folotoy.cn/api/media/plays/demo/thumb.webp",
+		"https://s.folotoy.cn/firmwares/sha256/abc.bin",
+	} {
+		if _, err := cn.absolute(ref); err != nil {
+			t.Fatalf("expected %q to be allowed for CN origin, got err: %v", ref, err)
+		}
+	}
+	for _, bad := range []string{
+		"https://evil.example.com/fw.bin",
+		"http://s.folotoy.cn/fw.bin",
+		"https://s.folotoy.com/fw.bin",
+	} {
+		if _, err := cn.absolute(bad); err == nil {
+			t.Fatalf("expected %q to be refused for CN origin", bad)
+		}
 	}
 }

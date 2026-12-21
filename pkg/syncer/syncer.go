@@ -623,19 +623,9 @@ func (m *Manager) FirmwareURL(root, slug string) (string, error) {
 	if !library.ValidSlug(slug) {
 		return "", errors.New("invalid play")
 	}
-	var p *remotePlay
-	if root != "" {
-		lib := library.Library{Root: root}
-		if mf := readMeta(lib, slug); mf != nil {
-			var parsed remotePlay
-			if err := json.Unmarshal(mf.Remote, &parsed); err != nil {
-				return "", err
-			}
-			p = &parsed
-		}
-	}
-	if p == nil {
-		p = m.onlinePlay(slug)
+	p := m.onlinePlay(slug)
+	if p == nil && root != "" {
+		p = parseRemote(readMeta(library.Library{Root: root}, slug))
 	}
 	if p == nil {
 		return "", errors.New("play not found")
