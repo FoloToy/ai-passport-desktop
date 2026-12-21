@@ -135,15 +135,11 @@ func (c *Core) Index() (*library.Index, []byte, error) {
 	return idx, b, nil
 }
 
-// Catalog returns the local offline index if present (unless forceRefresh is true),
-// otherwise fetches and caches the live online catalog from the community API
-// (browser-like online mode with zero upfront disk downloads).
+// Catalog returns the live online catalog from the community Web API (matching
+// the mobile apps: zero upfront disk downloads, images load on demand via HTTPS).
+// It caches the fetched catalog in memory per origin until forceRefresh or
+// Invalidate, and falls back to any existing local offline index.json if offline.
 func (c *Core) Catalog(ctx context.Context, forceRefresh bool) (*library.Index, []byte, error) {
-	if !forceRefresh {
-		if idx, b, err := c.Index(); err == nil {
-			return idx, b, nil
-		}
-	}
 	origin := syncer.DefaultOrigin
 	if c.Sync != nil && c.Sync.Client != nil && c.Sync.Client.Origin != "" {
 		origin = c.Sync.Client.Origin
@@ -157,39 +153,30 @@ func (c *Core) Catalog(ctx context.Context, forceRefresh bool) (*library.Index, 
 		}
 		c.mu.Unlock()
 	}
-	if c.Sync == nil {
-		return nil, nil, os.ErrNotExist
-	}
-	idx, err := c.Sync.FetchOnlineIndex(ctx, c.EffectiveLibrary())
-	if err != nil {
-		// If online refresh fails but an offline index exists, fall back to offline.
+	if c.Sync != nil {
+		idx, err := c.Sync.FetchOnlineIndex(ctx, c.EffectiveLibrary())
+		if err == nil {
+			b, mErr := json.Marshal(idx)
+			if mErr != nil {
+				return nil, nil, mErr
+			}
+			c.mu.Lock()
+			c.onlineIndex, c.onlineCatalog, c.onlineOrigin = idx, b, origin
+			c.mu.Unlock()
+			return idx, b, nil
+		}
+		// Online fetch failed (e.g. offline): gracefully fall back to any saved offline index.
 		if offIdx, offBytes, offErr := c.Index(); offErr == nil {
 			return offIdx, offBytes, nil
 		}
 		return nil, nil, err
 	}
-	b, err := json.Marshal(idx)
-	if err != nil {
-		return nil, nil, err
-	}
-	c.mu.Lock()
-	c.onlineIndex, c.onlineCatalog, c.onlineOrigin = idx, b, origin
-	c.mu.Unlock()
-	return idx, b, nil
+	return c.Index()
 }
 
-// CheckUpdatesInBackground asks the community whether newer plays exist.
-func (c *Core) CheckUpdatesInBackground() {
-	idx, _, err := c.Index()
-	if err != nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		c.Sync.CheckUpdates(ctx, idx)
-	}()
-}
+// CheckUpdatesInBackground is a no-op in online-first mode because the catalog
+// is fetched live from the Web API rather than synced offline on startup.
+func (c *Core) CheckUpdatesInBackground() {}
 
 // LibraryInfo summarises the library for status displays.
 type LibraryInfo struct {

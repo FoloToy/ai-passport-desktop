@@ -493,17 +493,29 @@ func (m *Manager) fetchTopics(ctx context.Context, first *listResponse, prev *li
 			old[t.Key] = t.IDs
 		}
 	}
-	var out []library.Topic
-	for _, d := range defs {
-		ids, err := m.Client.listIDs(ctx, url.Values{"tag": {d.tag}})
-		if err != nil {
-			ids = old[d.key]
-		}
-		if ids == nil {
-			ids = []int{}
-		}
-		out = append(out, library.Topic{Key: d.key, Tag: d.tag, Name: d.name, IDs: ids})
+	out := make([]library.Topic, len(defs))
+	if len(defs) == 0 {
+		return out
 	}
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, d := range defs {
+		wg.Add(1)
+		go func(idx int, def topicDef) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			ids, err := m.Client.listIDs(ctx, url.Values{"tag": {def.tag}})
+			if err != nil {
+				ids = old[def.key]
+			}
+			if ids == nil {
+				ids = []int{}
+			}
+			out[idx] = library.Topic{Key: def.key, Tag: def.tag, Name: def.name, IDs: ids}
+		}(i, d)
+	}
+	wg.Wait()
 	return out
 }
 

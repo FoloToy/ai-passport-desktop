@@ -158,8 +158,12 @@ export class RecoveryClient {
     await c.subscribe(SERVICE, WIFI_LIST, v => {
       let ap = null;
       try { ap = parseWifi(v); } catch { return; }
-      if (ap) this.wifiBuffer.push(ap);
-      else if (this.wifiDone) this.wifiDone();
+      if (ap) {
+        this.wifiBuffer.push(ap);
+        this.lastWifiApAt = Date.now();
+      } else if (this.wifiDone) {
+        this.wifiDone();
+      }
     });
     // The first status notify fires before we subscribe, so read it directly.
     await this.refreshStatus();
@@ -174,10 +178,22 @@ export class RecoveryClient {
 
   async scanWifi() {
     this.wifiBuffer = [];
-    const done = new Promise(r => { this.wifiDone = r; });
+    this.lastWifiApAt = 0;
+    let completed = false;
+    const done = new Promise(r => { this.wifiDone = () => { completed = true; r(); }; });
     await this.conn.write(SERVICE, COMMAND, bytes(CMD_SCAN_WIFI));
+    const deadline = Date.now() + 20000;
     try {
-      await withTimeout(done, 35000, tr('设备扫描 Wi-Fi 超时', 'Device timed out scanning for Wi-Fi'));
+      while (!completed && Date.now() < deadline) {
+        if (this.lastWifiApAt > 0 && Date.now() - this.lastWifiApAt >= 1500) {
+          completed = true;
+          break;
+        }
+        await Promise.race([done, sleep(100)]);
+      }
+      if (!completed && this.wifiBuffer.length === 0) {
+        throw new BleError(tr('设备扫描 Wi-Fi 超时', 'Device timed out scanning for Wi-Fi'));
+      }
     } finally { this.wifiDone = null; }
     const best = new Map();
     for (const ap of this.wifiBuffer) {
