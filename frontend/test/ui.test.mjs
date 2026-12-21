@@ -111,14 +111,21 @@ test('Top-right bar omits login and language buttons (keeps only sync/update pil
     $: sel => (sel === '#topright' ? { set innerHTML(v) { rightHtml = v; } } : {}),
     applyWidths: () => {},
     countdown: () => '',
-    t: k => k,
-    S: { server: { sync: { running: false }, update: { available: false }, library: { hasIndex: false } } },
+    esc: v => String(v ?? ''),
+    t: (k, v) => (k === 'app_update_pill' ? `新版本 v${v}` : k),
+    S: { server: { sync: { running: false }, update: { available: false }, library: { hasIndex: false } }, appUpdate: { data: null } },
   });
   vm.runInContext(extract('renderTopRight'), ctx);
 
   ctx.renderTopRight();
   assert.equal(rightHtml, '');
   assert.doesNotMatch(rightHtml, /lang-toggle|account-chip|data-action="login"/);
+
+  // When a newer app version is available, show the upgrade pill in top-right
+  ctx.S.appUpdate.data = { available: true, latestVersion: '0.10.10' };
+  ctx.renderTopRight();
+  assert.match(rightHtml, /data-action="open-app-update-modal"/);
+  assert.match(rightHtml, /新版本 v0\.10\.10/);
 });
 
 test('operatorName matches Mainland China and Overseas legal entities in zh and en', () => {
