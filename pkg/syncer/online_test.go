@@ -283,3 +283,55 @@ func TestClientAbsoluteAllowsTrustedCDNAndRefusesOffSite(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchOnlineBootstrapReturnsFastWithRecommendations(t *testing.T) {
+	var pageCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pageCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true,
+			"plays": []map[string]any{
+				{"id": 10, "slug": "latest-play", "title": map[string]string{"zh": "最新玩法", "en": "Latest"}, "categoryKey": "games"},
+			},
+			"pagination":     map[string]any{"total": 200, "hasMore": true},
+			"categoryCounts": map[string]int{"games": 120, "productivity": 80},
+			"bootstrap": map[string]any{
+				"recommendations": []map[string]any{
+					{"id": 99, "slug": "featured-pick", "title": map[string]string{"zh": "官方精选", "en": "Pick"}, "categoryKey": "productivity"},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	mgr := New(NewClient(srv.URL, "0.10.11-test"))
+	idx, first, err := mgr.FetchOnlineBootstrap(context.Background(), library.Library{Root: t.TempDir()})
+	if err != nil {
+		t.Fatalf("FetchOnlineBootstrap failed: %v", err)
+	}
+	if pageCalls != 1 {
+		t.Fatalf("expected exactly 1 HTTP request for bootstrap, got %d", pageCalls)
+	}
+	if idx.Complete {
+		t.Fatalf("expected partial bootstrap index when hasMore=true")
+	}
+	if !mgr.HasOnlineMore(first) {
+		t.Fatalf("expected HasOnlineMore=true")
+	}
+	if len(idx.Plays) != 2 {
+		t.Fatalf("expected 2 plays (page 0 + recommendation), got %d", len(idx.Plays))
+	}
+	if len(idx.Recommendations) != 1 || idx.Recommendations[0] != 99 {
+		t.Fatalf("unexpected recommendations: %v", idx.Recommendations)
+	}
+	var gamesCount int
+	for _, c := range idx.Categories {
+		if c.Key == "games" {
+			gamesCount = c.Count
+		}
+	}
+	if gamesCount != 120 {
+		t.Fatalf("expected bootstrap category count from server (120), got %d", gamesCount)
+	}
+}

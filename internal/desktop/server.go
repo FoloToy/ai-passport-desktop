@@ -177,7 +177,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			reply(w, 200, s.state())
 		case "/api/catalog":
 			refresh := r.URL.Query().Get("refresh") == "1"
-			_, b, err := s.Catalog(r.Context(), refresh)
+			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			defer cancel()
+			_, b, err := s.Catalog(ctx, refresh)
 			if err != nil {
 				reply(w, http.StatusBadGateway, apiError{Code: "network", Message: err.Error()})
 				return
@@ -403,6 +405,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) state() map[string]any {
 	cfg := s.Settings.Get()
+	catVer, catLoading := s.CatalogStatus()
 	return map[string]any{
 		"version":        s.Version,
 		"edition":        settings.BuildEdition,
@@ -415,6 +418,8 @@ func (s *Server) state() map[string]any {
 		"origin":         s.origin(),
 		"systemLanguage": s.systemLanguage,
 		"library":        s.LibraryInfo(),
+		"catalogVersion": catVer,
+		"catalogLoading": catLoading,
 		"sync":           s.Sync.Snapshot(),
 		"update":         s.Sync.Update(),
 		"fetch":          s.Sync.Fetch(),

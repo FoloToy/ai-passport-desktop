@@ -114,9 +114,7 @@ type listResponse struct {
 	DiscoveryTabs  []discoveryTab `json:"discoveryTabs"`
 	Taxonomy       string         `json:"taxonomyVersion"`
 	Bootstrap      *struct {
-		Recommendations []struct {
-			ID int `json:"id"`
-		} `json:"recommendations"`
+		Recommendations []remotePlay `json:"recommendations"`
 	} `json:"bootstrap"`
 }
 
@@ -267,9 +265,17 @@ func (c *Client) open(ctx context.Context, ref string) (*http.Response, error) {
 	return resp, nil
 }
 
+const apiJSONTimeout = 25 * time.Second
+
 func (c *Client) getJSON(ctx context.Context, ref string, v any) error {
 	return withRetry(ctx, func() error {
-		resp, err := c.open(ctx, ref)
+		reqCtx := ctx
+		var cancel context.CancelFunc
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			reqCtx, cancel = context.WithTimeout(ctx, apiJSONTimeout)
+			defer cancel()
+		}
+		resp, err := c.open(reqCtx, ref)
 		if err != nil {
 			return err
 		}

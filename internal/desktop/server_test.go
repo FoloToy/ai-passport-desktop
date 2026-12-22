@@ -347,3 +347,88 @@ func TestTelemetryEndpointReportsWithAuthOrAnonymous(t *testing.T) {
 		}
 	}
 }
+
+func TestProgressiveCatalogReturnsBootstrapThenUpgradesInBackground(t *testing.T) {
+	releasePage2 := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		offset := r.URL.Query().Get("offset")
+		if offset == "" || offset == "0" {
+			plays := make([]map[string]any, 50)
+			for i := 0; i < 50; i++ {
+				plays[i] = map[string]any{
+					"id": i + 1, "slug": "p-" + string(rune('a'+i%26)) + "-" + string(rune('0'+i/26)),
+					"title": map[string]string{"zh": "玩法", "en": "Play"}, "categoryKey": "games",
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":         true,
+				"plays":      plays,
+				"pagination": map[string]any{"total": 51, "hasMore": true},
+				"bootstrap":  map[string]any{"recommendations": []map[string]any{{"id": 1}}},
+			})
+			return
+		}
+		<-releasePage2
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true,
+			"plays": []map[string]any{
+				{"id": 51, "slug": "play-51", "title": map[string]string{"zh": "第51个", "en": "Play51"}, "categoryKey": "games"},
+			},
+			"pagination": map[string]any{"total": 51, "hasMore": false},
+		})
+	}))
+	defer srv.Close()
+
+	st, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sm := syncer.New(syncer.NewClient(srv.URL, "0.10.11-test"))
+	r := device.Runner{List: func() ([]device.Candidate, error) { return nil, nil }}
+	s := New("0.10.11-test", st, sm, flasher.New(r), r)
+
+	// First /api/catalog returns page 0 immediately even while page 2 is still blocked.
+	w1 := do(s, "GET", "/api/catalog", s.Token, "")
+	if w1.Code != 200 {
+		t.Fatalf("bootstrap catalog status=%d body=%s", w1.Code, w1.Body.String())
+	}
+	var idx1 library.Index
+	if err := json.Unmarshal(w1.Body.Bytes(), &idx1); err != nil {
+		t.Fatal(err)
+	}
+	if len(idx1.Plays) != 50 || idx1.Complete {
+		t.Fatalf("expected 50 partial bootstrap plays, got len=%d complete=%v", len(idx1.Plays), idx1.Complete)
+	}
+	ver1, loading1 := s.CatalogStatus()
+	if !loading1 {
+		t.Fatalf("expected background catalog loading=true while page 2 is blocked")
+	}
+
+	// Unblock page 2 and wait for background expansion to bump catalogVersion.
+	close(releasePage2)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		v, loading := s.CatalogStatus()
+		if v > ver1 && !loading {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	ver2, loading2 := s.CatalogStatus()
+	if ver2 <= ver1 || loading2 {
+		t.Fatalf("background catalog expansion did not complete: ver1=%d ver2=%d loading=%v", ver1, ver2, loading2)
+	}
+
+	w2 := do(s, "GET", "/api/catalog", s.Token, "")
+	if w2.Code != 200 {
+		t.Fatalf("full catalog status=%d", w2.Code)
+	}
+	var idx2 library.Index
+	if err := json.Unmarshal(w2.Body.Bytes(), &idx2); err != nil {
+		t.Fatal(err)
+	}
+	if len(idx2.Plays) != 51 || !idx2.Complete {
+		t.Fatalf("expected 51 complete plays after background expansion, got len=%d complete=%v", len(idx2.Plays), idx2.Complete)
+	}
+}

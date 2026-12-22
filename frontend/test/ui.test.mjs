@@ -183,3 +183,21 @@ test('CSS hygiene, badge contrast, pp-card isolation, 3:4 thumbnails, and CSP co
     assert.doesNotMatch(content, /\bstyle="/, `${name} must not contain inline style="..." attributes (CSP style-src 'self')`);
   }
 });
+
+test('Startup defers poll until DOMContentLoaded, guards late-loaded hooks, and tracks catalogVersion', () => {
+  // 1. app.js must wait for DOMContentLoaded so tools.js (watchUsb) and ble.js (bleAfterRender)
+  //    finish executing before poll(true) can call render() on Windows WebView2.
+  assert.match(source, /window\.addEventListener\('DOMContentLoaded',\s*startApp/);
+  assert.doesNotMatch(source, /\napplyRoute\(\);\npoll\(true\);/);
+
+  // 2. render() guards late-loaded hooks defensively.
+  assert.match(source, /typeof watchUsb === 'function'/);
+  assert.match(source, /typeof bleAfterRender === 'function'/);
+
+  // 3. catalogKey includes catalogVersion so background full-catalog completion upgrades UI.
+  const ctx = vm.createContext({});
+  vm.runInContext(extract('catalogKey'), ctx);
+  const k0 = ctx.catalogKey({ origin: 'https://ai-passport.folotoy.cn', library: { dir: '', hasIndex: false, syncedAt: '' }, catalogVersion: 0 });
+  const k1 = ctx.catalogKey({ origin: 'https://ai-passport.folotoy.cn', library: { dir: '', hasIndex: false, syncedAt: '' }, catalogVersion: 1 });
+  assert.notEqual(k0, k1, 'catalogKey must change when catalogVersion increments');
+});
