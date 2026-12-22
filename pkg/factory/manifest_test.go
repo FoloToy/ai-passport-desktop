@@ -77,7 +77,7 @@ func TestResolveVariantAndIntlOrigin(t *testing.T) {
 	if !IsIntlOrigin("https://ai-passport.folotoy.com") || IsIntlOrigin("https://ai-passport.folotoy.cn") {
 		t.Fatal("IsIntlOrigin mismatch")
 	}
-	if ResolveVariant("motion", false) != VariantMotionCN || ResolveVariant("motion", true) != VariantMotionIntl {
+	if ResolveVariant("motion", false) != VariantMotion || ResolveVariant("motion", true) != VariantMotion {
 		t.Fatal("motion resolve mismatch")
 	}
 	if ResolveVariant("standard", false) != VariantStandardCN || ResolveVariant("standard", true) != VariantStandardIntl {
@@ -89,8 +89,23 @@ func TestResolveVariantAndIntlOrigin(t *testing.T) {
 	if ResolveVariant("jd", false) != VariantJD || ResolveVariant("watcha", false) != VariantWatcha {
 		t.Fatal("jd/watcha resolve mismatch")
 	}
-	if len(AllVariants) != 7 {
-		t.Fatalf("AllVariants len=%d, want 7", len(AllVariants))
+	if VariantMotion.downloadVariant("https://ai-passport.folotoy.cn") != VariantMotionCN ||
+		VariantMotion.downloadVariant("https://ai-passport.folotoy.com") != VariantMotionIntl {
+		t.Fatal("Motion download must follow the selected site")
+	}
+	for _, alias := range []Variant{VariantMotionCN, VariantMotionIntl} {
+		if !alias.Valid() || alias.downloadVariant("https://ai-passport.folotoy.com") != alias {
+			t.Fatal("legacy explicit selection no longer supported", alias)
+		}
+	}
+	motionCount := 0
+	for _, v := range AllVariants {
+		if v.IsMotion() {
+			motionCount++
+		}
+	}
+	if len(AllVariants) != 6 || motionCount != 1 {
+		t.Fatalf("unexpected restore options %v", AllVariants)
 	}
 	watcha := append([]byte{0xE9}, make([]byte, watchaSize-1)...)
 	if err := CheckManifestSegments([]esp.Segment{{Offset: 0, Data: watcha}}, VariantWatcha); err != nil {
@@ -165,7 +180,7 @@ func TestDownloadMotionManifestAndCache(t *testing.T) {
 	defer srv.Close()
 
 	cacheDir := t.TempDir()
-	img, err := Download(context.Background(), srv.Client(), srv.URL, VariantMotionCN, cacheDir, nil)
+	img, err := Download(context.Background(), srv.Client(), srv.URL, VariantMotion, cacheDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,5 +194,33 @@ func TestDownloadMotionManifestAndCache(t *testing.T) {
 	}
 	if fetches != 4 {
 		t.Fatalf("expected cache hit (4 fetches), got %d", fetches)
+	}
+}
+
+func TestMotionIdentityPartition(t *testing.T) {
+	for _, name := range []string{"legacy_cardid", "cardid"} {
+		t.Run(name, func(t *testing.T) {
+			check := func(ids ...[3]any) error {
+				entries := [][3]any{{"factory", factoryAppOffset, 3145728}, {"netcfg", netcfgOffset, netcfgSize}, {"recovery", installerOffset, installerSize}}
+				boot := []byte{0xe9}
+				return CheckManifestSegments([]esp.Segment{
+					{Offset: 0, Data: boot}, {Offset: partTableOffset, Data: makePartitionTable(append(entries, ids...))},
+					{Offset: factoryAppOffset, Data: boot}, {Offset: installerOffset, Data: boot},
+				}, VariantMotion)
+			}
+			valid := [3]any{name, CardIDOffset, CardIDSize}
+			if err := check(valid); err != nil {
+				t.Fatal(err)
+			}
+			if check() == nil || check([3]any{name, CardIDOffset + 4096, CardIDSize}) == nil ||
+				check([3]any{name, CardIDOffset, CardIDSize - 4096}) == nil {
+				t.Fatal("accepted missing or misplaced identity")
+			}
+			for _, other := range []string{"legacy_cardid", "cardid"} {
+				if check(valid, [3]any{other, CardIDOffset, CardIDSize}) == nil {
+					t.Fatal("accepted ambiguous identity", name, other)
+				}
+			}
+		})
 	}
 }
