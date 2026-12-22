@@ -295,10 +295,17 @@ func TestFetchOnlineBootstrapReturnsFastWithRecommendations(t *testing.T) {
 				{"id": 10, "slug": "latest-play", "title": map[string]string{"zh": "最新玩法", "en": "Latest"}, "categoryKey": "games"},
 			},
 			"pagination":     map[string]any{"total": 200, "hasMore": true},
-			"categoryCounts": map[string]int{"games": 120, "productivity": 80},
+			"categoryCounts": map[string]int{"games": 120, "productivity": 80, "must-play": 42},
+			"discoveryTags":  []map[string]any{{"key": "must-play", "name": map[string]string{"zh": "必玩", "en": "Must"}, "enabled": true}},
+			"discoveryTabs":  []map[string]any{{"key": "entry:multiplayer", "name": map[string]string{"zh": "多人", "en": "Multi"}, "count": 55, "enabled": true, "visible": true}},
 			"bootstrap": map[string]any{
 				"recommendations": []map[string]any{
 					{"id": 99, "slug": "featured-pick", "title": map[string]string{"zh": "官方精选", "en": "Pick"}, "categoryKey": "productivity"},
+				},
+				"discovery": map[string]any{
+					"ranking": []map[string]any{
+						{"id": 88, "slug": "hot-rank", "title": map[string]string{"zh": "热门", "en": "Hot"}, "categoryKey": "games"},
+					},
 				},
 			},
 		})
@@ -306,24 +313,21 @@ func TestFetchOnlineBootstrapReturnsFastWithRecommendations(t *testing.T) {
 	defer srv.Close()
 
 	mgr := New(NewClient(srv.URL, "0.10.11-test"))
-	idx, first, err := mgr.FetchOnlineBootstrap(context.Background(), library.Library{Root: t.TempDir()})
+	idx, _, err := mgr.FetchOnlineBootstrap(context.Background(), library.Library{Root: t.TempDir()})
 	if err != nil {
 		t.Fatalf("FetchOnlineBootstrap failed: %v", err)
 	}
 	if pageCalls != 1 {
 		t.Fatalf("expected exactly 1 HTTP request for bootstrap, got %d", pageCalls)
 	}
-	if idx.Complete {
-		t.Fatalf("expected partial bootstrap index when hasMore=true")
+	if !idx.Online || !idx.HasMore || idx.Total != 200 {
+		t.Fatalf("expected online paginated metadata (total=200 hasMore=true), got online=%v total=%d hasMore=%v", idx.Online, idx.Total, idx.HasMore)
 	}
-	if !mgr.HasOnlineMore(first) {
-		t.Fatalf("expected HasOnlineMore=true")
+	if len(idx.Plays) != 1 || len(idx.Featured) != 1 || len(idx.Ranking) != 1 {
+		t.Fatalf("expected 1 play, 1 featured, 1 ranking; got %d/%d/%d", len(idx.Plays), len(idx.Featured), len(idx.Ranking))
 	}
-	if len(idx.Plays) != 2 {
-		t.Fatalf("expected 2 plays (page 0 + recommendation), got %d", len(idx.Plays))
-	}
-	if len(idx.Recommendations) != 1 || idx.Recommendations[0] != 99 {
-		t.Fatalf("unexpected recommendations: %v", idx.Recommendations)
+	if len(idx.Topics) != 2 || idx.Topics[0].Count != 42 || idx.Topics[1].Count != 55 {
+		t.Fatalf("unexpected bootstrap topics: %+v", idx.Topics)
 	}
 	var gamesCount int
 	for _, c := range idx.Categories {
@@ -333,5 +337,57 @@ func TestFetchOnlineBootstrapReturnsFastWithRecommendations(t *testing.T) {
 	}
 	if gamesCount != 120 {
 		t.Fatalf("expected bootstrap category count from server (120), got %d", gamesCount)
+	}
+}
+
+func TestFetchOnlinePageAndDetail(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/plays/community-bc6850b5" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"play": map[string]any{
+					"id": 777, "slug": "community-bc6850b5",
+					"title": map[string]string{"zh": "无线安装器", "en": "Wireless Installer"}, "categoryKey": "productivity",
+					"firmware": map[string]any{"available": true, "size": 512, "sha256": "abcd", "url": "/api/download/community/community-bc6850b5"},
+				},
+			})
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("category") != "games" || q.Get("device") != "motion" || q.Get("sort") != "downloads" || q.Get("offset") != "30" || q.Get("limit") != "30" {
+			t.Fatalf("unexpected query params: %v", q)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true,
+			"plays": []map[string]any{
+				{"id": 31, "slug": "motion-31", "title": map[string]string{"zh": "体感31", "en": "Motion31"}, "categoryKey": "games", "motionOnly": true},
+			},
+			"pagination": map[string]any{"total": 35, "hasMore": true},
+		})
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	mgr := New(NewClient(srv.URL, "0.10.11-test"))
+	page, err := mgr.FetchOnlinePage(context.Background(), library.Library{Root: dir}, OnlineQuery{
+		Limit: 30, Offset: 30, Category: "games", Device: "motion", Sort: "downloads",
+	})
+	if err != nil {
+		t.Fatalf("FetchOnlinePage failed: %v", err)
+	}
+	if len(page.Plays) != 1 || page.Total != 35 || !page.HasMore || page.Offset != 30 {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+	detail, err := mgr.FetchOnlinePlay(context.Background(), library.Library{Root: dir}, "community-bc6850b5")
+	if err != nil {
+		t.Fatalf("FetchOnlinePlay failed: %v", err)
+	}
+	if detail.Slug != "community-bc6850b5" || !detail.Downloadable {
+		t.Fatalf("unexpected detail: %+v", detail)
+	}
+	fwURL, err := mgr.FirmwareURL(dir, "community-bc6850b5")
+	if err != nil || fwURL != srv.URL+"/api/download/community/community-bc6850b5" {
+		t.Fatalf("FirmwareURL after FetchOnlinePlay: url=%q err=%v", fwURL, err)
 	}
 }

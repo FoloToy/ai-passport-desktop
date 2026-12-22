@@ -91,6 +91,7 @@ func (p *remotePlay) category() string {
 type discoveryTab struct {
 	Key     string       `json:"key"`
 	Name    library.Text `json:"name"`
+	Count   int          `json:"count"`
 	Enabled bool         `json:"enabled"`
 	Visible bool         `json:"visible"`
 }
@@ -98,6 +99,7 @@ type discoveryTab struct {
 type discoveryTag struct {
 	Key     string       `json:"key"`
 	Name    library.Text `json:"name"`
+	Count   int          `json:"count"`
 	Enabled bool         `json:"enabled"`
 }
 
@@ -115,7 +117,15 @@ type listResponse struct {
 	Taxonomy       string         `json:"taxonomyVersion"`
 	Bootstrap      *struct {
 		Recommendations []remotePlay `json:"recommendations"`
+		Discovery       *struct {
+			Ranking []remotePlay `json:"ranking"`
+		} `json:"discovery"`
 	} `json:"bootstrap"`
+}
+
+type detailResponse struct {
+	OK   bool        `json:"ok"`
+	Play *remotePlay `json:"play"`
 }
 
 // HTTPError carries the status so callers can decide whether to retry.
@@ -285,8 +295,21 @@ func (c *Client) getJSON(ctx context.Context, ref string, v any) error {
 }
 
 func (c *Client) page(ctx context.Context, q url.Values, offset int) (*listResponse, error) {
+	return c.pageWithLimit(ctx, q, pageSize, offset)
+}
+
+func (c *Client) pageWithLimit(ctx context.Context, q url.Values, limit, offset int) (*listResponse, error) {
+	if limit <= 0 {
+		limit = pageSize
+	}
+	if limit > pageSize {
+		limit = pageSize
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	q = cloneValues(q)
-	q.Set("limit", strconv.Itoa(pageSize))
+	q.Set("limit", strconv.Itoa(limit))
 	q.Set("offset", strconv.Itoa(offset))
 	var r listResponse
 	if err := c.getJSON(ctx, "/api/plays?"+q.Encode(), &r); err != nil {
@@ -296,6 +319,17 @@ func (c *Client) page(ctx context.Context, q url.Values, offset int) (*listRespo
 		return nil, errors.New("community API returned an error")
 	}
 	return &r, nil
+}
+
+func (c *Client) playDetail(ctx context.Context, slug string) (*remotePlay, error) {
+	var r detailResponse
+	if err := c.getJSON(ctx, "/api/plays/"+url.PathEscape(slug), &r); err != nil {
+		return nil, err
+	}
+	if !r.OK || r.Play == nil {
+		return nil, errors.New("play not found")
+	}
+	return r.Play, nil
 }
 
 func cloneValues(q url.Values) url.Values {

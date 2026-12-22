@@ -86,10 +86,11 @@ type Category struct {
 }
 
 type Topic struct {
-	Key  string `json:"key"`
-	Tag  string `json:"tag"`
-	Name Text   `json:"name"`
-	IDs  []int  `json:"ids"`
+	Key   string `json:"key"`
+	Tag   string `json:"tag"`
+	Name  Text   `json:"name"`
+	Count int    `json:"count,omitempty"`
+	IDs   []int  `json:"ids"`
 }
 
 type Index struct {
@@ -97,12 +98,25 @@ type Index struct {
 	Origin          string         `json:"origin"`
 	SyncedAt        time.Time      `json:"syncedAt"`
 	Complete        bool           `json:"complete"`
+	Online          bool           `json:"online,omitempty"`
+	Total           int            `json:"total,omitempty"`
+	HasMore         bool           `json:"hasMore,omitempty"`
 	Taxonomy        string         `json:"taxonomy,omitempty"`
 	Categories      []Category     `json:"categories"`
 	DeviceCounts    map[string]int `json:"deviceCounts,omitempty"`
 	Topics          []Topic        `json:"topics"`
 	Recommendations []int          `json:"recommendations"`
+	Featured        []Play         `json:"featured,omitempty"`
+	Ranking         []Play         `json:"ranking,omitempty"`
 	Plays           []Play         `json:"plays"`
+}
+
+// PlayPage is one server-paginated slice of plays returned by /api/plays.
+type PlayPage struct {
+	Plays   []Play `json:"plays"`
+	Total   int    `json:"total"`
+	HasMore bool   `json:"hasMore"`
+	Offset  int    `json:"offset"`
 }
 
 // Categories mirrors the sidebar of the community site. The API returns keys and counts only.

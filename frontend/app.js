@@ -427,9 +427,10 @@ const S = {
   byId: new Map(),
   bySlug: new Map(),
   view: { cat: 'all', tab: 'all', device: 'all', q: '', sort: 'newest' },
+  list: { key: '', plays: [], total: 0, hasMore: false, loading: false, error: '', seq: 0 },
   limit: 60,
-  detail: { slug: null, img: 0, tab: 'intro' },
-  search: { q: '', tab: 'hot' },
+  detail: { slug: null, img: 0, tab: 'intro', loading: false, error: '' },
+  search: { q: '', tab: 'hot', matches: null, matchesQ: '', loading: false, seq: 0 },
   modal: null, // 'sync' | 'flash' | 'move' | 'search'
   flash: { mode: 'play', slug: null, path: '', label: '', agree: false, ports: null, port: '', scanning: false, scanTimer: null },
   pendingDir: '',
@@ -446,11 +447,164 @@ function resolveLang() {
   return (navigator.language || 'zh').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
+function isOnlineCatalog() {
+  return !!(S.catalog && S.catalog.online);
+}
+
+function isDefaultView(v = S.view) {
+  return v.cat === 'all' && v.tab === 'all' && (!v.device || v.device === 'all') && !(v.q || '').trim() && (!v.sort || v.sort === 'newest');
+}
+
+function viewListKey(v = S.view) {
+  return [(S.catalog && S.catalog.origin) || '', v.cat, v.tab, v.device || 'all', (v.q || '').trim(), v.sort || 'newest'].join('|');
+}
+
+function indexPlays(list) {
+  if (!Array.isArray(list)) return;
+  for (const p of list) {
+    if (!p) continue;
+    if (p.id) S.byId.set(p.id, p);
+    if (p.slug) S.bySlug.set(p.slug, p);
+  }
+}
+
+function seedDefaultOnlineList() {
+  if (!isOnlineCatalog()) return;
+  const plays = (S.catalog.plays || []).slice();
+  S.list = {
+    key: viewListKey({ cat: 'all', tab: 'all', device: 'all', q: '', sort: 'newest' }),
+    plays,
+    total: S.catalog.total || plays.length,
+    hasMore: !!S.catalog.hasMore,
+    loading: false,
+    error: '',
+    seq: S.list.seq + 1,
+  };
+}
+
+function onlineQueryString(v, offset, limit = 30) {
+  const p = new URLSearchParams();
+  p.set('limit', String(limit));
+  p.set('offset', String(offset));
+  if (v.cat && v.cat !== 'all') {
+    if (v.cat.startsWith('topic:')) {
+      const key = v.cat.slice(6);
+      const topic = topicsList().find(x => x.key === key);
+      p.set('tag', (topic && topic.tag) || key);
+    } else {
+      p.set('category', v.cat);
+    }
+  }
+  if (v.tab && v.tab !== 'all') {
+    const topic = topicsList().find(x => x.key === v.tab);
+    p.set('tag', (topic && topic.tag) || ('entry:' + v.tab));
+  }
+  if (v.device && v.device !== 'all') p.set('device', v.device);
+  if (v.q && v.q.trim()) p.set('q', v.q.trim());
+  if (v.sort && v.sort !== 'newest') p.set('sort', v.sort);
+  return p.toString();
+}
+
+async function loadOnlinePage(append = false) {
+  if (!isOnlineCatalog()) return;
+  const v = { ...S.view };
+  const key = viewListKey(v);
+  if (!append && isDefaultView(v) && Array.isArray(S.catalog.plays) && S.catalog.plays.length) {
+    seedDefaultOnlineList();
+    updateOnlineGridDOM();
+    return;
+  }
+  if (append && (S.list.loading || !S.list.hasMore || S.list.key !== key)) return;
+  const seq = ++S.list.seq;
+  const offset = append ? S.list.plays.length : 0;
+  if (!append) {
+    S.list = { key, plays: [], total: 0, hasMore: false, loading: true, error: '', seq };
+  } else {
+    S.list.loading = true;
+    S.list.error = '';
+  }
+  updateOnlineGridDOM();
+  try {
+    const page = await api('plays?' + onlineQueryString(v, offset, 30), undefined, 25000);
+    if (S.list.seq !== seq) return;
+    const incoming = Array.isArray(page && page.plays) ? page.plays : [];
+    indexPlays(incoming);
+    let nextPlays;
+    if (append) {
+      const seen = new Set(S.list.plays.map(x => x.id));
+      nextPlays = S.list.plays.concat(incoming.filter(x => !seen.has(x.id)));
+    } else {
+      nextPlays = incoming;
+    }
+    S.list = {
+      key,
+      plays: nextPlays,
+      total: (page && typeof page.total === 'number') ? page.total : nextPlays.length,
+      hasMore: !!(page && page.hasMore) && incoming.length > 0,
+      loading: false,
+      error: '',
+      seq,
+    };
+  } catch (e) {
+    if (S.list.seq !== seq) return;
+    S.list.loading = false;
+    S.list.error = (e && e.message) || t('err_network');
+  }
+  updateOnlineGridDOM();
+}
+
+function updateOnlineGridDOM() {
+  const wrap = $('#grid-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = renderGrid(currentPlaysList());
+  const line = $('.result-line');
+  if (line) {
+    const total = isOnlineCatalog() ? (S.list.loading && !S.list.plays.length ? '' : t('results', S.list.total)) : t('results', filtered().length);
+    line.textContent = total;
+  }
+  setupSentinel();
+}
+
+function ensureOnlineList() {
+  if (!isOnlineCatalog()) return;
+  const key = viewListKey(S.view);
+  if (S.list.key === key) return;
+  if (isDefaultView(S.view)) {
+    seedDefaultOnlineList();
+    return;
+  }
+  loadOnlinePage(false);
+}
+
+async function ensurePlayDetail(slug) {
+  if (!slug || S.bySlug.get(slug)) return;
+  S.detail.loading = true;
+  S.detail.error = '';
+  renderModal();
+  try {
+    const p = await api('play?slug=' + encodeURIComponent(slug), undefined, 20000);
+    if (p && p.slug) {
+      indexPlays([p]);
+      if (S.detail.slug === slug) {
+        S.detail.loading = false;
+        recordView(p);
+        renderModal();
+      }
+    }
+  } catch (e) {
+    if (S.detail.slug === slug) {
+      S.detail.loading = false;
+      S.detail.error = (e && e.message) || t('err_network');
+      renderModal();
+    }
+  }
+}
+
 async function loadCatalog(forceRefresh = false) {
   S.catalogLoading = true;
   S.catalogError = '';
   try {
-    S.catalog = await api(forceRefresh ? 'catalog?refresh=1' : 'catalog', undefined, 35000);
+    S.catalog = await api(forceRefresh ? 'catalog?refresh=1' : 'catalog', undefined, 25000);
   } catch (e) {
     if (!forceRefresh && !S.catalog) S.catalog = null;
     S.catalogError = (e && e.message) || t('err_network');
@@ -459,14 +613,18 @@ async function loadCatalog(forceRefresh = false) {
   }
   S.byId = new Map();
   S.bySlug = new Map();
-  if (S.catalog && Array.isArray(S.catalog.plays)) {
-    for (const p of S.catalog.plays) { S.byId.set(p.id, p); S.bySlug.set(p.slug, p); }
+  S.list = { key: '', plays: [], total: 0, hasMore: false, loading: false, error: '', seq: S.list.seq + 1 };
+  if (S.catalog) {
+    indexPlays(S.catalog.plays);
+    indexPlays(S.catalog.featured);
+    indexPlays(S.catalog.ranking);
+    if (isOnlineCatalog() && isDefaultView(S.view)) seedDefaultOnlineList();
   }
 }
 
 function catalogKey(st) {
   const l = st.library;
-  return [st.origin || '', l.dir, l.hasIndex, l.syncedAt || '', st.catalogVersion || 0].join('|');
+  return [st.origin || '', l.dir, l.hasIndex, l.syncedAt || ''].join('|');
 }
 
 /* ---------------- routing ---------------- */
@@ -507,12 +665,16 @@ function applyRoute() {
       };
     }
     if (r.play !== S.detail.slug) {
-      S.detail = { slug: r.play || null, img: 0, tab: 'intro' };
-      if (r.play && S.bySlug.get(r.play)) recordView(S.bySlug.get(r.play));
+      S.detail = { slug: r.play || null, img: 0, tab: 'intro', loading: false, error: '' };
+      if (r.play) {
+        if (S.bySlug.get(r.play)) recordView(S.bySlug.get(r.play));
+        else if (S.server) ensurePlayDetail(r.play);
+      }
     }
   } else {
     S.detail.slug = null;
   }
+  if (r.name === 'library' && isOnlineCatalog()) ensureOnlineList();
   render();
 }
 
@@ -690,11 +852,27 @@ function authorAvatarHtml(author, sizeClass = 'card-av') {
   return `<span class="${sizeClass} av-t${tone}">${esc(ch)}</span>`;
 }
 
+function topicCount(x) {
+  if (!x) return 0;
+  if (typeof x.count === 'number' && x.count > 0) return x.count;
+  return Array.isArray(x.ids) ? x.ids.length : 0;
+}
+
+function currentPlaysList() {
+  if (isOnlineCatalog()) {
+    ensureOnlineList();
+    return S.list.plays || [];
+  }
+  return filtered();
+}
+
 function renderLibrary() {
   const v = S.view;
   const cats = S.catalog.categories;
-  const listed = S.catalog.plays.filter(p => !p.removed).length;
-  const topicItems = topicsList().map(x => `<button class="nav-item ${v.cat === 'topic:' + x.key ? 'active' : ''}" data-action="cat" data-cat="topic:${esc(x.key)}"><i>${x.key === 'must-play' ? '★' : '#'}</i><span>${esc(pick(x.name))}</span><small>${x.ids.length}</small></button>`).join('');
+  const listed = isOnlineCatalog()
+    ? (S.catalog.total || S.catalog.plays.length)
+    : S.catalog.plays.filter(p => !p.removed).length;
+  const topicItems = topicsList().map(x => `<button class="nav-item ${v.cat === 'topic:' + x.key ? 'active' : ''}" data-action="cat" data-cat="topic:${esc(x.key)}"><i>${x.key === 'must-play' ? '★' : '#'}</i><span>${esc(pick(x.name))}</span><small>${topicCount(x)}</small></button>`).join('');
   const sidebar = `<aside class="sidebar">
     <h2>${t('sidebar_title')}</h2>
     <button class="nav-item ${v.cat === 'all' ? 'active' : ''}" data-action="cat" data-cat="all"><i>◎</i><span>${t('all_plays')}</span><small>${listed}</small></button>
@@ -703,7 +881,8 @@ function renderLibrary() {
   </aside>`;
 
   const showFeatured = v.cat === 'all' && v.tab === 'all' && (!v.device || v.device === 'all') && !v.q;
-  const list = filtered();
+  const list = currentPlaysList();
+  const resultCount = isOnlineCatalog() ? S.list.total : list.length;
   const tabs = tabTopics();
   const st = S.server;
   let banner = '';
@@ -714,6 +893,7 @@ function renderLibrary() {
   const activeSearchChip = v.q.trim()
     ? `<div class="active-search-pill"><button type="button" class="active-search-text" data-action="open-search">${ICON.search}<span>${esc(t('hs_active', v.q.trim()))}</span></button><button type="button" class="active-search-clear" data-action="clear-search-filter" aria-label="${esc(t('hs_clear_filter'))}">×</button></div>`
     : '';
+  const hasFilter = v.cat !== 'all' || v.tab !== 'all' || (v.device && v.device !== 'all') || v.q;
   return `<div class="library">${sidebar}<section class="content">
     ${banner}
     <div class="page-head"><div>
@@ -721,23 +901,26 @@ function renderLibrary() {
       <p>${t('hero_sub')}</p></div>${refreshBtn}
     </div>
     ${showFeatured ? renderFeatured() : ''}
-    ${tabs.length ? `<div class="tabs"><button class="${v.tab === 'all' ? 'active' : ''}" data-action="tab" data-tab="all">${t('tab_all')}</button>${tabs.map(x => `<button class="${v.tab === x.key ? 'active' : ''}" data-action="tab" data-tab="${esc(x.key)}">${esc(pick(x.name))}<small>${x.ids.length}</small></button>`).join('')}</div>` : ''}
+    ${tabs.length ? `<div class="tabs"><button class="${v.tab === 'all' ? 'active' : ''}" data-action="tab" data-tab="all">${t('tab_all')}</button>${tabs.map(x => `<button class="${v.tab === x.key ? 'active' : ''}" data-action="tab" data-tab="${esc(x.key)}">${esc(pick(x.name))}<small>${topicCount(x)}</small></button>`).join('')}</div>` : ''}
     <div class="filters">
       <div class="filter-left">${activeSearchChip}${devFilter}</div>
       <div class="filter-right"><div class="segmented">${['newest', 'downloads', 'hearts', 'comments'].map(k => `<button class="${v.sort === k ? 'active' : ''}" data-action="sort" data-sort="${k}">${t('sort_' + k)}</button>`).join('')}</div></div>
     </div>
-    ${v.cat !== 'all' || v.tab !== 'all' || (v.device && v.device !== 'all') || v.q ? `<div class="result-line">${t('results', list.length)}</div>` : ''}
+    ${hasFilter ? `<div class="result-line">${isOnlineCatalog() && S.list.loading && !list.length ? '' : t('results', resultCount)}</div>` : ''}
     <div id="grid-wrap">${renderGrid(list)}</div>
   </section></div>`;
 }
 
 /** The featured row: the site's recommendations, topped up from "must play". */
 function featuredPlays() {
-  const ids = S.catalog.recommendations || [];
+  if (S.catalog && Array.isArray(S.catalog.featured) && S.catalog.featured.length) {
+    return S.catalog.featured.filter(p => p && !p.removed).slice(0, 12);
+  }
+  const ids = (S.catalog && S.catalog.recommendations) || [];
   let plays = ids.map(id => S.byId.get(id)).filter(p => p && !p.removed);
   if (plays.length < 4) {
     const must = topicsList().find(x => x.key === 'must-play');
-    if (must) plays = plays.concat(must.ids.map(id => S.byId.get(id)).filter(p => p && !p.removed && !plays.includes(p)));
+    if (must && Array.isArray(must.ids)) plays = plays.concat(must.ids.map(id => S.byId.get(id)).filter(p => p && !p.removed && !plays.includes(p)));
   }
   return plays.slice(0, 12);
 }
@@ -804,6 +987,19 @@ function renderCard(p) {
 }
 
 function renderGrid(list) {
+  if (isOnlineCatalog()) {
+    if (!list.length) {
+      if (S.list.loading) return `<div class="searching"><span class="spinner"></span>${t('online_loading')}</div>`;
+      if (S.list.error) return `<div class="empty"><h3>${t('online_err_title')}</h3><p>${esc(S.list.error)}</p><div class="sp16"></div><button class="btn primary small" data-action="retry-page">${t('retry')}</button></div>`;
+      return `<div class="empty"><h3>${t('empty_title')}</h3><p>${t('empty_sub')}</p></div>`;
+    }
+    const more = S.list.loading
+      ? `<div class="searching"><span class="spinner"></span>${t('online_loading')}</div>`
+      : S.list.hasMore
+        ? '<div class="sentinel" id="sentinel"></div>'
+        : '';
+    return `<div class="grid" id="grid">${list.map(renderCard).join('')}</div>${more}`;
+  }
   if (!list.length) return `<div class="empty"><h3>${t('empty_title')}</h3><p>${t('empty_sub')}</p></div>`;
   return `<div class="grid" id="grid">${list.slice(0, S.limit).map(renderCard).join('')}</div>${list.length > S.limit ? '<div class="sentinel" id="sentinel"></div>' : ''}`;
 }
@@ -815,15 +1011,23 @@ function setupSentinel() {
   if (!el) return;
   observer = new IntersectionObserver(entries => {
     if (entries.some(e => e.isIntersecting)) {
-      S.limit += 60;
-      $('#grid-wrap').innerHTML = renderGrid(filtered());
-      setupSentinel();
+      if (isOnlineCatalog()) {
+        loadOnlinePage(true);
+      } else {
+        S.limit += 60;
+        $('#grid-wrap').innerHTML = renderGrid(filtered());
+        setupSentinel();
+      }
     }
   }, { rootMargin: '600px' });
   observer.observe(el);
 }
 
 function refreshGrid() {
+  if (isOnlineCatalog()) {
+    loadOnlinePage(false);
+    return;
+  }
   S.limit = 60;
   const wrap = $('#grid-wrap');
   if (!wrap) return render();
@@ -861,7 +1065,21 @@ function prose(text) {
 /* ---------------- detail modal ---------------- */
 function renderDetail() {
   const p = S.bySlug.get(S.detail.slug);
-  if (!p) return '';
+  if (!p) {
+    if (S.detail.loading) {
+      return `<div class="overlay" data-action="overlay"><div class="modal narrow" role="dialog" aria-modal="true">
+        <div class="modal-head"><h2>${t('detail_title')}</h2><button class="close" data-action="close-detail" aria-label="close">${ICON.close}</button></div>
+        <div class="modal-body"><div class="searching"><span class="spinner"></span>${t('online_loading')}</div></div>
+      </div></div>`;
+    }
+    if (S.detail.error) {
+      return `<div class="overlay" data-action="overlay"><div class="modal narrow" role="dialog" aria-modal="true">
+        <div class="modal-head"><h2>${t('detail_title')}</h2><button class="close" data-action="close-detail" aria-label="close">${ICON.close}</button></div>
+        <div class="modal-body"><div class="notice red">${esc(S.detail.error)}</div></div>
+      </div></div>`;
+    }
+    return '';
+  }
   const images = p.gallery.length ? p.gallery : [p.cover || p.thumb].filter(Boolean);
   const idx = Math.min(S.detail.img, Math.max(0, images.length - 1));
   const tabBody = { intro: pick(p.description), usage: pick(p.instructions), changelog: pick(p.changelog) }[S.detail.tab];
@@ -1201,6 +1419,9 @@ function conciseSearchKeyword(title) {
 }
 
 function hotSearchPlays() {
+  if (S.catalog && Array.isArray(S.catalog.ranking) && S.catalog.ranking.length) {
+    return S.catalog.ranking.filter(p => p && !p.removed);
+  }
   const plays = ((S.catalog && S.catalog.plays) || []).filter(p => !p.removed);
   return plays.slice().sort((a, b) => (b.downloads * 2 + b.hearts * 3) - (a.downloads * 2 + a.hearts * 3) || b.id - a.id);
 }
@@ -1236,10 +1457,45 @@ function highlightMatch(title, query) {
   return esc(title.slice(0, idx)) + `<mark>${esc(title.slice(idx, idx + q.length))}</mark>` + esc(title.slice(idx + q.length));
 }
 
+let searchLiveTimer = null;
+function scheduleOnlineSearch(query) {
+  clearTimeout(searchLiveTimer);
+  const q = (query || '').trim();
+  if (!isOnlineCatalog() || !q) {
+    S.search.matches = null;
+    S.search.matchesQ = '';
+    S.search.loading = false;
+    return;
+  }
+  const seq = ++S.search.seq;
+  S.search.loading = true;
+  searchLiveTimer = setTimeout(async () => {
+    try {
+      const page = await api('plays?limit=8&offset=0&q=' + encodeURIComponent(q), undefined, 15000);
+      if (S.search.seq !== seq) return;
+      const list = Array.isArray(page && page.plays) ? page.plays : [];
+      indexPlays(list);
+      S.search.matches = list;
+      S.search.matchesQ = q;
+      S.search.loading = false;
+    } catch {
+      if (S.search.seq !== seq) return;
+      S.search.loading = false;
+    }
+    if (S.modal === 'search') updateSearchBody();
+  }, 220);
+}
+
 function searchLiveMatches(query) {
-  const terms = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const q = (query || '').trim();
+  if (!q) return [];
+  if (isOnlineCatalog() && S.search.matchesQ === q && Array.isArray(S.search.matches)) {
+    return S.search.matches.slice(0, 8);
+  }
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length || !S.catalog) return [];
-  const list = S.catalog.plays.filter(p => {
+  const pool = isOnlineCatalog() ? Array.from(S.bySlug.values()) : S.catalog.plays;
+  const list = pool.filter(p => {
     if (p.removed) return false;
     const hay = [p.title.zh, p.title.en, p.description.zh, p.description.en, p.author.name, p.slug].join(' ').toLowerCase();
     return terms.every(x => hay.includes(x));
@@ -1744,11 +2000,15 @@ const actions = {
     if (S.modal && !canClose()) return;
     S.search.q = S.view.q || '';
     S.modal = 'search';
+    if (S.search.q) scheduleOnlineSearch(S.search.q);
     renderModal();
   },
   'search-overlay': (el, ev) => { if (ev.target === el) closeModal(); },
   'search-clear-input': () => {
     S.search.q = '';
+    S.search.matches = null;
+    S.search.matchesQ = '';
+    S.search.loading = false;
     const inp = $('#top-search-input');
     if (inp) { inp.value = ''; inp.focus(); }
     updateSearchBody();
@@ -1790,8 +2050,10 @@ const actions = {
     S.catalogLoading = true;
     render();
     await loadCatalog(true);
+    if (isOnlineCatalog() && !isDefaultView(S.view)) loadOnlinePage(false);
     render();
   },
+  'retry-page': () => loadOnlinePage(S.list.plays.length > 0),
   'fetch-retry': () => { requestFetch(S.flash.slug); updateModal(); },
   'pick-port': el => { S.flash.port = el.value; updateModal(); },
   'scan-ports': () => { S.flash.ports = null; updateModal(); scanPorts(); },
@@ -1874,6 +2136,7 @@ let searchTimer = null;
 document.addEventListener('input', ev => {
   if (ev.target.id === 'top-search-input') {
     S.search.q = ev.target.value;
+    scheduleOnlineSearch(S.search.q);
     updateSearchBody();
     return;
   }
@@ -1961,7 +2224,7 @@ async function poll(forceRender) {
       if (r.name === 'settings') updateBatch();
     }
     const busy = st.sync.running || st.flash.active || S.modal === 'flash' || (st.batch && st.batch.running);
-    nextDelay = busy ? 700 : st.catalogLoading ? 900 : 4000;
+    nextDelay = busy ? 700 : 4000;
   } catch (err) {
     console.error('[poll]', err);
     S.catalogLoading = false;

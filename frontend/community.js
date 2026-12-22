@@ -534,10 +534,13 @@ function mineItem(s) {
 function meItem(it, kind) {
   const slug = it.slug || (it.play && it.play.slug) || '';
   const local = S.bySlug.get(slug) || (it.id && S.byId.get(Number(it.id)));
+  const targetSlug = (local && local.slug) || (typeof isOnlineCatalog === 'function' && isOnlineCatalog() && it.available !== false ? slug : '');
   const title = local ? pick(local.title) : textOf(it.title || (it.play && it.play.title)) || slug || '—';
   const when = kind === 'history' ? (it.hasUpdate ? t('has_update') : dateOf(it.installedAt)) : dateOf(it.createdAt || it.created_at);
-  const img = local && (local.thumb || local.cover) ? `<img src="${media(local.thumb || local.cover)}" alt="">` : '<span></span>';
-  return `<button class="me-item" ${local ? `data-action="open-play" data-slug="${esc(local.slug)}"` : 'disabled'}>${img}<b>${esc(title)}</b>${!local || it.available === false ? `<small>${t('me_unavailable')}</small>` : ''}${when ? `<small>${esc(when)}</small>` : ''}</button>`;
+  const rawThumb = (local && (local.thumb || local.cover)) || it.thumbnail || it.image || (it.play && (it.play.thumbnail || it.play.image)) || '';
+  const thumbSrc = rawThumb ? (rawThumb.startsWith('/') && S.server && S.server.origin ? S.server.origin + rawThumb : media(rawThumb)) : '';
+  const img = thumbSrc ? `<img src="${esc(thumbSrc)}" alt="" loading="lazy">` : '<span></span>';
+  return `<button class="me-item" ${targetSlug ? `data-action="open-play" data-slug="${esc(targetSlug)}"` : 'disabled'}>${img}<b>${esc(title)}</b>${!targetSlug || it.available === false ? `<small>${t('me_unavailable')}</small>` : ''}${when ? `<small>${esc(when)}</small>` : ''}</button>`;
 }
 
 async function loadMe() {

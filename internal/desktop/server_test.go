@@ -348,34 +348,38 @@ func TestTelemetryEndpointReportsWithAuthOrAnonymous(t *testing.T) {
 	}
 }
 
-func TestProgressiveCatalogReturnsBootstrapThenUpgradesInBackground(t *testing.T) {
-	releasePage2 := make(chan struct{})
+func TestServerPaginatedCatalogPlaysAndPlayDetail(t *testing.T) {
+	var upstreamCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls++
 		w.Header().Set("Content-Type", "application/json")
-		offset := r.URL.Query().Get("offset")
-		if offset == "" || offset == "0" {
-			plays := make([]map[string]any, 50)
-			for i := 0; i < 50; i++ {
-				plays[i] = map[string]any{
-					"id": i + 1, "slug": "p-" + string(rune('a'+i%26)) + "-" + string(rune('0'+i/26)),
-					"title": map[string]string{"zh": "玩法", "en": "Play"}, "categoryKey": "games",
-				}
-			}
+		if r.URL.Path == "/api/plays/on-demand-play" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":         true,
-				"plays":      plays,
-				"pagination": map[string]any{"total": 51, "hasMore": true},
-				"bootstrap":  map[string]any{"recommendations": []map[string]any{{"id": 1}}},
+				"ok":   true,
+				"play": map[string]any{"id": 999, "slug": "on-demand-play", "title": map[string]string{"zh": "详情玩法", "en": "Detail"}, "categoryKey": "games"},
 			})
 			return
 		}
-		<-releasePage2
+		q := r.URL.Query()
+		if q.Get("offset") == "30" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"plays": []map[string]any{
+					{"id": 31, "slug": "play-31", "title": map[string]string{"zh": "第31个", "en": "Play31"}, "categoryKey": "games"},
+				},
+				"pagination": map[string]any{"total": 31, "hasMore": false},
+			})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok": true,
 			"plays": []map[string]any{
-				{"id": 51, "slug": "play-51", "title": map[string]string{"zh": "第51个", "en": "Play51"}, "categoryKey": "games"},
+				{"id": 1, "slug": "play-1", "title": map[string]string{"zh": "第1个", "en": "Play1"}, "categoryKey": "games"},
 			},
-			"pagination": map[string]any{"total": 51, "hasMore": false},
+			"pagination": map[string]any{"total": 31, "hasMore": true},
+			"bootstrap": map[string]any{
+				"recommendations": []map[string]any{{"id": 10, "slug": "pick-10", "title": map[string]string{"zh": "精选", "en": "Pick"}, "categoryKey": "games"}},
+			},
 		})
 	}))
 	defer srv.Close()
@@ -388,47 +392,45 @@ func TestProgressiveCatalogReturnsBootstrapThenUpgradesInBackground(t *testing.T
 	r := device.Runner{List: func() ([]device.Candidate, error) { return nil, nil }}
 	s := New("0.10.11-test", st, sm, flasher.New(r), r)
 
-	// First /api/catalog returns page 0 immediately even while page 2 is still blocked.
+	// 1. /api/catalog makes exactly ONE upstream request (no 77-page crawl).
 	w1 := do(s, "GET", "/api/catalog", s.Token, "")
 	if w1.Code != 200 {
-		t.Fatalf("bootstrap catalog status=%d body=%s", w1.Code, w1.Body.String())
+		t.Fatalf("catalog status=%d body=%s", w1.Code, w1.Body.String())
 	}
-	var idx1 library.Index
-	if err := json.Unmarshal(w1.Body.Bytes(), &idx1); err != nil {
+	var idx library.Index
+	if err := json.Unmarshal(w1.Body.Bytes(), &idx); err != nil {
 		t.Fatal(err)
 	}
-	if len(idx1.Plays) != 50 || idx1.Complete {
-		t.Fatalf("expected 50 partial bootstrap plays, got len=%d complete=%v", len(idx1.Plays), idx1.Complete)
+	if !idx.Online || idx.Total != 31 || !idx.HasMore || len(idx.Plays) != 1 || len(idx.Featured) != 1 {
+		t.Fatalf("unexpected catalog: %+v", idx)
 	}
-	ver1, loading1 := s.CatalogStatus()
-	if !loading1 {
-		t.Fatalf("expected background catalog loading=true while page 2 is blocked")
-	}
-
-	// Unblock page 2 and wait for background expansion to bump catalogVersion.
-	close(releasePage2)
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		v, loading := s.CatalogStatus()
-		if v > ver1 && !loading {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	ver2, loading2 := s.CatalogStatus()
-	if ver2 <= ver1 || loading2 {
-		t.Fatalf("background catalog expansion did not complete: ver1=%d ver2=%d loading=%v", ver1, ver2, loading2)
+	if upstreamCalls != 1 {
+		t.Fatalf("expected 1 upstream call for /api/catalog, got %d", upstreamCalls)
 	}
 
-	w2 := do(s, "GET", "/api/catalog", s.Token, "")
+	// 2. /api/plays fetches next page on demand.
+	w2 := do(s, "GET", "/api/plays?limit=30&offset=30&category=games", s.Token, "")
 	if w2.Code != 200 {
-		t.Fatalf("full catalog status=%d", w2.Code)
+		t.Fatalf("plays status=%d body=%s", w2.Code, w2.Body.String())
 	}
-	var idx2 library.Index
-	if err := json.Unmarshal(w2.Body.Bytes(), &idx2); err != nil {
+	var page library.PlayPage
+	if err := json.Unmarshal(w2.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
-	if len(idx2.Plays) != 51 || !idx2.Complete {
-		t.Fatalf("expected 51 complete plays after background expansion, got len=%d complete=%v", len(idx2.Plays), idx2.Complete)
+	if len(page.Plays) != 1 || page.Plays[0].Slug != "play-31" || page.HasMore {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+
+	// 3. /api/play fetches an arbitrary play slug on demand.
+	w3 := do(s, "GET", "/api/play?slug=on-demand-play", s.Token, "")
+	if w3.Code != 200 {
+		t.Fatalf("play detail status=%d body=%s", w3.Code, w3.Body.String())
+	}
+	var play library.Play
+	if err := json.Unmarshal(w3.Body.Bytes(), &play); err != nil {
+		t.Fatal(err)
+	}
+	if play.Slug != "on-demand-play" || play.ID != 999 {
+		t.Fatalf("unexpected play detail: %+v", play)
 	}
 }
