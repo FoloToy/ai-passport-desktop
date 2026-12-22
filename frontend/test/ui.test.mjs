@@ -184,7 +184,7 @@ test('CSS hygiene, badge contrast, pp-card isolation, 3:4 thumbnails, and CSP co
   }
 });
 
-test('Startup defers poll until DOMContentLoaded, guards late-loaded hooks, and tracks catalogVersion', () => {
+test('Startup defers poll until DOMContentLoaded, guards late-loaded hooks, and builds paginated /api/plays queries', () => {
   // 1. app.js must wait for DOMContentLoaded so tools.js (watchUsb) and ble.js (bleAfterRender)
   //    finish executing before poll(true) can call render() on Windows WebView2.
   assert.match(source, /window\.addEventListener\('DOMContentLoaded',\s*startApp/);
@@ -194,10 +194,22 @@ test('Startup defers poll until DOMContentLoaded, guards late-loaded hooks, and 
   assert.match(source, /typeof watchUsb === 'function'/);
   assert.match(source, /typeof bleAfterRender === 'function'/);
 
-  // 3. catalogKey includes catalogVersion so background full-catalog completion upgrades UI.
-  const ctx = vm.createContext({});
-  vm.runInContext(extract('catalogKey'), ctx);
-  const k0 = ctx.catalogKey({ origin: 'https://ai-passport.folotoy.cn', library: { dir: '', hasIndex: false, syncedAt: '' }, catalogVersion: 0 });
-  const k1 = ctx.catalogKey({ origin: 'https://ai-passport.folotoy.cn', library: { dir: '', hasIndex: false, syncedAt: '' }, catalogVersion: 1 });
-  assert.notEqual(k0, k1, 'catalogKey must change when catalogVersion increments');
+  // 3. onlineQueryString maps category, topic tag, device, search query, sort, and offset.
+  const ctx = vm.createContext({
+    URLSearchParams,
+    topicsList: () => [{ key: 'multiplayer', tag: 'entry:multiplayer' }, { key: 'must-play', tag: 'must-play' }],
+  });
+  vm.runInContext(extract('onlineQueryString'), ctx);
+  assert.equal(
+    ctx.onlineQueryString({ cat: 'games', tab: 'all', device: 'motion', q: '小智', sort: 'downloads' }, 30, 30),
+    'limit=30&offset=30&category=games&device=motion&q=%E5%B0%8F%E6%99%BA&sort=downloads',
+  );
+  assert.equal(
+    ctx.onlineQueryString({ cat: 'topic:must-play', tab: 'all', device: 'all', q: '', sort: 'newest' }, 0, 30),
+    'limit=30&offset=0&tag=must-play',
+  );
+  assert.equal(
+    ctx.onlineQueryString({ cat: 'all', tab: 'multiplayer', device: 'all', q: '', sort: 'hearts' }, 60, 30),
+    'limit=30&offset=60&tag=entry%3Amultiplayer&sort=hearts',
+  );
 });

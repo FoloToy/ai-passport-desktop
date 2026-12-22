@@ -56,19 +56,15 @@ type Core struct {
 	// StateDir is the private app folder; the factory firmware is unpacked under it.
 	StateDir string
 
-	mu             sync.Mutex
-	catalog        []byte
-	index          *library.Index
-	indexDir       string
-	onlineCatalog  []byte
-	onlineIndex    *library.Index
-	onlineOrigin   string
-	onlineComplete bool
-	onlineGen      uint64
-	catalogVersion int
-	catalogLoading bool
-	catalogCancel  context.CancelFunc
-	onIndex        []func()
+	mu            sync.Mutex
+	catalog       []byte
+	index         *library.Index
+	indexDir      string
+	onlineCatalog []byte
+	onlineIndex   *library.Index
+	onlineOrigin  string
+	onlineBySlug  map[string]*library.Play
+	onIndex       []func()
 }
 
 // New wires the managers together. stateDir is the private settings folder.
@@ -104,15 +100,8 @@ func (c *Core) EffectiveLibrary() library.Library {
 // Invalidate drops cached offline and online indexes after a sync, origin switch, or library move.
 func (c *Core) Invalidate() {
 	c.mu.Lock()
-	if c.catalogCancel != nil {
-		c.catalogCancel()
-		c.catalogCancel = nil
-	}
-	c.onlineGen++
-	c.catalogVersion++
-	c.catalogLoading = false
 	c.catalog, c.index, c.indexDir = nil, nil, ""
-	c.onlineCatalog, c.onlineIndex, c.onlineOrigin, c.onlineComplete = nil, nil, "", false
+	c.onlineCatalog, c.onlineIndex, c.onlineOrigin, c.onlineBySlug = nil, nil, "", nil
 	hooks := append([]func(){}, c.onIndex...)
 	c.mu.Unlock()
 	if c.Sync != nil {
@@ -123,12 +112,18 @@ func (c *Core) Invalidate() {
 	}
 }
 
-// CatalogStatus reports the current online catalog version and whether a background
-// full-catalog expansion is in flight.
-func (c *Core) CatalogStatus() (version int, loading bool) {
+func (c *Core) cacheOnlinePlays(plays ...library.Play) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.catalogVersion, c.catalogLoading
+	if c.onlineBySlug == nil {
+		c.onlineBySlug = map[string]*library.Play{}
+	}
+	for i := range plays {
+		p := plays[i]
+		if p.Slug != "" {
+			c.onlineBySlug[p.Slug] = &p
+		}
+	}
+	c.mu.Unlock()
 }
 
 // Index returns the library index and its JSON encoding, cached until Invalidate.
@@ -155,11 +150,9 @@ func (c *Core) Index() (*library.Index, []byte, error) {
 	return idx, b, nil
 }
 
-// Catalog returns the live online catalog from the community Web API (matching
-// the mobile apps: zero upfront disk downloads, images load on demand via HTTPS).
-// On a cold start it fetches page 0 + bootstrap recommendations immediately (<1s)
-// so the Plays screen paints right away, then expands the remaining pages & topics
-// in the background and increments CatalogStatus version when complete.
+// Catalog returns the live online bootstrap catalog (page 0 + featured picks +
+// hot ranking + category/topic/device counts) in a single fast request, matching
+// the mobile apps and website without crawling all 3,000+ plays.
 // Falls back to any existing local offline index.json if offline.
 func (c *Core) Catalog(ctx context.Context, forceRefresh bool) (*library.Index, []byte, error) {
 	origin := syncer.DefaultOrigin
@@ -176,71 +169,31 @@ func (c *Core) Catalog(ctx context.Context, forceRefresh bool) (*library.Index, 
 		c.mu.Unlock()
 	}
 	if c.Sync != nil {
-		c.mu.Lock()
-		if forceRefresh && c.catalogCancel != nil {
-			c.catalogCancel()
-			c.catalogCancel = nil
-			c.catalogLoading = false
-			c.onlineGen++
-		}
-		gen := c.onlineGen
-		c.mu.Unlock()
-
 		lib := c.EffectiveLibrary()
-		idx, first, err := c.Sync.FetchOnlineBootstrap(ctx, lib)
+		idx, _, err := c.Sync.FetchOnlineBootstrap(ctx, lib)
 		if err == nil {
 			b, mErr := json.Marshal(idx)
 			if mErr != nil {
 				return nil, nil, mErr
 			}
-			needsMore := c.Sync.HasOnlineMore(first)
-			var bgCtx context.Context
 			c.mu.Lock()
-			if c.onlineGen == gen {
-				c.onlineIndex, c.onlineCatalog, c.onlineOrigin = idx, b, origin
-				c.onlineComplete = !needsMore
-				if needsMore && !c.catalogLoading {
-					if c.catalogCancel != nil {
-						c.catalogCancel()
-					}
-					var cancel context.CancelFunc
-					bgCtx, cancel = context.WithTimeout(context.Background(), 90*time.Second)
-					c.catalogCancel = cancel
-					c.catalogLoading = true
-				}
+			c.onlineIndex, c.onlineCatalog, c.onlineOrigin = idx, b, origin
+			if c.onlineBySlug == nil {
+				c.onlineBySlug = map[string]*library.Play{}
+			}
+			for i := range idx.Plays {
+				p := idx.Plays[i]
+				c.onlineBySlug[p.Slug] = &p
+			}
+			for i := range idx.Featured {
+				p := idx.Featured[i]
+				c.onlineBySlug[p.Slug] = &p
+			}
+			for i := range idx.Ranking {
+				p := idx.Ranking[i]
+				c.onlineBySlug[p.Slug] = &p
 			}
 			c.mu.Unlock()
-
-			if bgCtx != nil {
-				go func() {
-					defer func() {
-						c.mu.Lock()
-						if c.onlineGen == gen {
-							c.catalogLoading = false
-							if c.catalogCancel != nil {
-								c.catalogCancel()
-								c.catalogCancel = nil
-							}
-						}
-						c.mu.Unlock()
-					}()
-					fullIdx, fErr := c.Sync.FinishOnlineIndex(bgCtx, lib, first)
-					if fErr != nil {
-						return
-					}
-					fullBytes, mErr := json.Marshal(fullIdx)
-					if mErr != nil {
-						return
-					}
-					c.mu.Lock()
-					if c.onlineGen == gen {
-						c.onlineIndex, c.onlineCatalog, c.onlineOrigin = fullIdx, fullBytes, origin
-						c.onlineComplete = true
-						c.catalogVersion++
-					}
-					c.mu.Unlock()
-				}()
-			}
 			return idx, b, nil
 		}
 		// Online fetch failed (e.g. offline): gracefully fall back to any saved offline index.
@@ -250,6 +203,35 @@ func (c *Core) Catalog(ctx context.Context, forceRefresh bool) (*library.Index, 
 		return nil, nil, err
 	}
 	return c.Index()
+}
+
+// QueryPlays fetches one server-paginated slice of online plays (matching filters, sort, and search).
+func (c *Core) QueryPlays(ctx context.Context, q syncer.OnlineQuery) (*library.PlayPage, error) {
+	if c.Sync == nil {
+		return nil, errors.New("online catalog unavailable")
+	}
+	page, err := c.Sync.FetchOnlinePage(ctx, c.EffectiveLibrary(), q)
+	if err != nil {
+		return nil, err
+	}
+	c.cacheOnlinePlays(page.Plays...)
+	return page, nil
+}
+
+// PlayDetail returns a play by slug from cache or fetches it on demand from /api/plays/<slug>.
+func (c *Core) PlayDetail(ctx context.Context, slug string) (*library.Play, error) {
+	if p, err := c.cachedPlay(slug); err == nil {
+		return p, nil
+	}
+	if c.Sync == nil {
+		return nil, errors.New("play not found")
+	}
+	p, err := c.Sync.FetchOnlinePlay(ctx, c.EffectiveLibrary(), slug)
+	if err != nil {
+		return nil, err
+	}
+	c.cacheOnlinePlays(*p)
+	return p, nil
 }
 
 // CheckUpdatesInBackground is a no-op in online-first mode because the catalog
@@ -385,12 +367,18 @@ func dirExists(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-// Play finds a play by slug in the cached online catalog first, falling back to the offline index.
-func (c *Core) Play(slug string) (*library.Play, error) {
+func (c *Core) cachedPlay(slug string) (*library.Play, error) {
 	if !library.ValidSlug(slug) {
 		return nil, errors.New("invalid play")
 	}
 	c.mu.Lock()
+	if c.onlineBySlug != nil {
+		if p := c.onlineBySlug[slug]; p != nil {
+			cp := *p
+			c.mu.Unlock()
+			return &cp, nil
+		}
+	}
 	online := c.onlineIndex
 	c.mu.Unlock()
 	if online != nil {
@@ -405,6 +393,23 @@ func (c *Core) Play(slug string) (*library.Play, error) {
 			if idx.Plays[i].Slug == slug {
 				return &idx.Plays[i], nil
 			}
+		}
+	}
+	return nil, errors.New("play not found")
+}
+
+// Play finds a play by slug in the cached online plays first, falling back to the
+// offline index or a single on-demand /api/plays/<slug> lookup.
+func (c *Core) Play(slug string) (*library.Play, error) {
+	if p, err := c.cachedPlay(slug); err == nil {
+		return p, nil
+	}
+	if c.Sync != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if p, err := c.Sync.FetchOnlinePlay(ctx, c.EffectiveLibrary(), slug); err == nil {
+			c.cacheOnlinePlays(*p)
+			return p, nil
 		}
 	}
 	return nil, errors.New("play not found")

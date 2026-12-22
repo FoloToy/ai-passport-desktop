@@ -448,8 +448,14 @@ function updateBatch() {
 Object.assign(actions, {
   'tool-local': () => openFlashTarget('file', '', ''),
   'file-pick': () => chooseFirmwareFile(),
-  'tool-installer': () => {
+  'tool-installer': async () => {
     const slug = S.server.installer;
+    if (!S.bySlug.get(slug) && isOnlineCatalog()) {
+      try {
+        const p = await api('play?slug=' + encodeURIComponent(slug), undefined, 15000);
+        if (p && p.slug) indexPlays([p]);
+      } catch { /* fall through to toast */ }
+    }
     if (!S.bySlug.get(slug)) { toast(t('installer_missing'), true); return; }
     actions.flash({ dataset: { slug } });
   },

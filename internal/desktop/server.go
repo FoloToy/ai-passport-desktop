@@ -177,7 +177,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			reply(w, 200, s.state())
 		case "/api/catalog":
 			refresh := r.URL.Query().Get("refresh") == "1"
-			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 			defer cancel()
 			_, b, err := s.Catalog(ctx, refresh)
 			if err != nil {
@@ -186,6 +186,36 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_, _ = w.Write(b)
+		case "/api/plays":
+			q := r.URL.Query()
+			limit, _ := strconv.Atoi(q.Get("limit"))
+			offset, _ := strconv.Atoi(q.Get("offset"))
+			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+			defer cancel()
+			page, err := s.QueryPlays(ctx, syncer.OnlineQuery{
+				Limit:    limit,
+				Offset:   offset,
+				Category: q.Get("category"),
+				Tag:      q.Get("tag"),
+				Device:   q.Get("device"),
+				Q:        q.Get("q"),
+				Sort:     q.Get("sort"),
+			})
+			if err != nil {
+				reply(w, http.StatusBadGateway, apiError{Code: "network", Message: err.Error()})
+				return
+			}
+			reply(w, 200, page)
+		case "/api/play":
+			slug := r.URL.Query().Get("slug")
+			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+			defer cancel()
+			play, err := s.PlayDetail(ctx, slug)
+			if err != nil {
+				reply(w, http.StatusNotFound, apiError{Code: "not_found", Message: err.Error()})
+				return
+			}
+			reply(w, 200, play)
 		case "/api/ports":
 			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 			defer cancel()
@@ -405,7 +435,6 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) state() map[string]any {
 	cfg := s.Settings.Get()
-	catVer, catLoading := s.CatalogStatus()
 	return map[string]any{
 		"version":        s.Version,
 		"edition":        settings.BuildEdition,
@@ -418,8 +447,6 @@ func (s *Server) state() map[string]any {
 		"origin":         s.origin(),
 		"systemLanguage": s.systemLanguage,
 		"library":        s.LibraryInfo(),
-		"catalogVersion": catVer,
-		"catalogLoading": catLoading,
 		"sync":           s.Sync.Snapshot(),
 		"update":         s.Sync.Update(),
 		"fetch":          s.Sync.Fetch(),
