@@ -368,14 +368,32 @@ function searchIconSvg(size = 16) {
 }
 
 /* ---------------- API ---------------- */
-async function api(path, body) {
+async function api(path, body, timeoutMs = 0) {
   const opt = { headers: { 'X-Plays-Token': TOKEN } };
   if (body !== undefined) {
     opt.method = 'POST';
     opt.headers['Content-Type'] = 'application/json';
     opt.body = JSON.stringify(body);
   }
-  const r = await fetch('/api/' + path, opt);
+  let timer = null;
+  if (timeoutMs > 0 && typeof AbortController !== 'undefined') {
+    const ac = new AbortController();
+    opt.signal = ac.signal;
+    timer = setTimeout(() => ac.abort(), timeoutMs);
+  }
+  let r;
+  try {
+    r = await fetch('/api/' + path, opt);
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const te = new Error(t('err_network'));
+      te.code = 'network';
+      throw te;
+    }
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   const text = await r.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
@@ -432,23 +450,23 @@ async function loadCatalog(forceRefresh = false) {
   S.catalogLoading = true;
   S.catalogError = '';
   try {
-    S.catalog = await api(forceRefresh ? 'catalog?refresh=1' : 'catalog');
+    S.catalog = await api(forceRefresh ? 'catalog?refresh=1' : 'catalog', undefined, 35000);
   } catch (e) {
-    if (!forceRefresh) S.catalog = null;
+    if (!forceRefresh && !S.catalog) S.catalog = null;
     S.catalogError = (e && e.message) || t('err_network');
   } finally {
     S.catalogLoading = false;
   }
   S.byId = new Map();
   S.bySlug = new Map();
-  if (S.catalog) {
+  if (S.catalog && Array.isArray(S.catalog.plays)) {
     for (const p of S.catalog.plays) { S.byId.set(p.id, p); S.bySlug.set(p.slug, p); }
   }
 }
 
 function catalogKey(st) {
   const l = st.library;
-  return [st.origin || '', l.dir, l.hasIndex, l.syncedAt || ''].join('|');
+  return [st.origin || '', l.dir, l.hasIndex, l.syncedAt || '', st.catalogVersion || 0].join('|');
 }
 
 /* ---------------- routing ---------------- */
@@ -569,8 +587,8 @@ function render() {
   applyWidths(app);
   renderModal();
   if (r.name === 'settings') refreshUsage();
-  watchUsb((r.name === 'device' && !r.sub) || r.name === 'tools');
-  bleAfterRender();
+  if (typeof watchUsb === 'function') watchUsb((r.name === 'device' && !r.sub) || r.name === 'tools');
+  if (typeof bleAfterRender === 'function') bleAfterRender();
 }
 
 /* ---------------- online fallback ---------------- */
@@ -1336,6 +1354,11 @@ function commitSearch(query) {
 function renderModal() {
   const root = $('#modal-root');
   if (S.modal === 'search') {
+    if ($('#top-search-input')) {
+      renderTop();
+      updateSearchBody();
+      return;
+    }
     root.innerHTML = renderSearchModal();
     renderTop();
     const inp = $('#top-search-input');
@@ -1892,51 +1915,73 @@ async function poll(forceRender) {
   clearTimeout(pollTimer);
   let st;
   try {
-    st = await api('state');
+    st = await api('state', undefined, 15000);
   } catch {
     pollTimer = setTimeout(poll, 3000);
     return;
   }
-  const first = !S.server;
-  const prev = S.server;
-  S.server = st;
-  const key = catalogKey(st);
-  const catalogChanged = key !== S.catalogKey;
-  if (catalogChanged) {
-    S.catalogKey = key;
-    if (first) { S.catalogLoading = true; render(); }
-    await loadCatalog();
+  let nextDelay = 4000;
+  try {
+    const first = !S.server;
+    const prev = S.server;
+    S.server = st;
+    const key = catalogKey(st);
+    const catalogChanged = key !== S.catalogKey;
+    if (catalogChanged) {
+      S.catalogKey = key;
+      if (first && !S.catalog) {
+        S.catalogLoading = true;
+        try { render(); } catch (err) { console.error('[render]', err); }
+      }
+      await loadCatalog();
+    }
+    if (st.ready !== S.readyVersion) {
+      S.readyVersion = st.ready;
+      if (!catalogChanged) await refreshReady();
+    }
+    if (S.modal === 'flash') {
+      const p = S.bySlug.get(S.flash.slug);
+      if (p && st.fetch.slug === p.slug && st.fetch.done && !p.ready) { p.ready = true; refreshReady(); }
+      if (p && p.ready && !S.flash.scanTimer && st.flash.stage === 'idle') startPortScan();
+    }
+    if (prev && prev.flash.stage !== 'done' && st.flash.stage === 'done') {
+      rememberDevice(st.flash);
+      if (st.flash.kind === 'flash' && st.flash.slug) recordInstall(st.flash.slug);
+      if (st.flash.kind === 'backup' || S.flash.mode === 'backup') BK.list = null;
+    }
+    const syncFinished = lastSyncRunning && !st.sync.running;
+    lastSyncRunning = st.sync.running;
+    const r = parseRoute();
+    if (first || forceRender || catalogChanged || syncFinished || (prev && prev.language !== st.language)) {
+      render();
+    } else {
+      renderTopRight();
+      if (S.modal === 'sync' || S.modal === 'flash') updateModal();
+      if (r.name === 'tools') updateRestore();
+      if (r.name === 'settings') updateBatch();
+    }
+    const busy = st.sync.running || st.flash.active || S.modal === 'flash' || (st.batch && st.batch.running);
+    nextDelay = busy ? 700 : st.catalogLoading ? 900 : 4000;
+  } catch (err) {
+    console.error('[poll]', err);
+    S.catalogLoading = false;
+    nextDelay = 2000;
+  } finally {
+    pollTimer = setTimeout(poll, nextDelay);
   }
-  if (st.ready !== S.readyVersion) {
-    S.readyVersion = st.ready;
-    if (!catalogChanged) await refreshReady();
-  }
-  if (S.modal === 'flash') {
-    const p = S.bySlug.get(S.flash.slug);
-    if (p && st.fetch.slug === p.slug && st.fetch.done && !p.ready) { p.ready = true; refreshReady(); }
-    if (p && p.ready && !S.flash.scanTimer && st.flash.stage === 'idle') startPortScan();
-  }
-  if (prev && prev.flash.stage !== 'done' && st.flash.stage === 'done') {
-    rememberDevice(st.flash);
-    if (st.flash.kind === 'flash' && st.flash.slug) recordInstall(st.flash.slug);
-    if (st.flash.kind === 'backup' || S.flash.mode === 'backup') BK.list = null;
-  }
-  const syncFinished = lastSyncRunning && !st.sync.running;
-  lastSyncRunning = st.sync.running;
-  const r = parseRoute();
-  if (first || forceRender || catalogChanged || syncFinished || (prev && prev.language !== st.language)) {
-    render();
-  } else {
-    renderTopRight();
-    if (S.modal === 'sync' || S.modal === 'flash') updateModal();
-    if (r.name === 'tools') updateRestore();
-    if (r.name === 'settings') updateBatch();
-  }
-  const busy = st.sync.running || st.flash.active || S.modal === 'flash' || (st.batch && st.batch.running);
-  pollTimer = setTimeout(poll, busy ? 700 : 4000);
 }
 
-applyRoute();
-poll(true);
-setTimeout(() => checkAppUpdate(true), 2500);
-setInterval(() => checkAppUpdate(true), 6 * 3600 * 1000);
+// Start only after all classic <script> tags (community.js, tools.js, ble.js) have executed;
+// otherwise a fast /api/state response on Windows WebView2 can invoke render() before
+// watchUsb/bleAfterRender exist, aborting poll() while S.catalogLoading is stuck true.
+function startApp() {
+  applyRoute();
+  poll(true);
+  setTimeout(() => checkAppUpdate(true), 2500);
+  setInterval(() => checkAppUpdate(true), 6 * 3600 * 1000);
+}
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', startApp, { once: true });
+} else {
+  startApp();
+}
