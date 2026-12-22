@@ -25,26 +25,26 @@ import (
 // ProductAPI is the legacy fallback endpoint answering GET /v1/toys/sn/{sn}/product.
 var ProductAPI = "https://api.folotoy.cn"
 
-// Variant identifies one of the 5 official default firmware editions hosted at
-// <origin>/assets/firmwares/<variant>/manifest.json.
+// Variant identifies an official default or event firmware in the restore picker.
 type Variant string
 
 const (
 	VariantStandardCN   Variant = "ai-passport-default"
 	VariantStandardIntl Variant = "ai-passport-default-intl"
-	VariantMotionCN     Variant = "ai-passport-motion-cn"
-	VariantMotionIntl   Variant = "ai-passport-motion-intl"
-	VariantTrae         Variant = "trae-default"
-	VariantJD           Variant = "jd-default"
-	VariantWatcha       Variant = "watcha-default"
+	VariantMotion       Variant = "ai-passport-motion"
+	// Existing download directories and explicit selections from older clients.
+	VariantMotionCN   Variant = "ai-passport-motion-cn"
+	VariantMotionIntl Variant = "ai-passport-motion-intl"
+	VariantTrae       Variant = "trae-default"
+	VariantJD         Variant = "jd-default"
+	VariantWatcha     Variant = "watcha-default"
 )
 
-// AllVariants lists every supported default & activity firmware variant.
+// AllVariants lists selectable editions, independent of the download region.
 var AllVariants = []Variant{
 	VariantStandardCN,
 	VariantStandardIntl,
-	VariantMotionCN,
-	VariantMotionIntl,
+	VariantMotion,
 	VariantTrae,
 	VariantJD,
 	VariantWatcha,
@@ -52,11 +52,14 @@ var AllVariants = []Variant{
 
 // IsMotion reports whether the variant is a Motion Edition (P-20) firmware.
 func (v Variant) IsMotion() bool {
-	return v == VariantMotionCN || v == VariantMotionIntl
+	return v == VariantMotion || v == VariantMotionCN || v == VariantMotionIntl
 }
 
 // Valid reports whether v is one of the known variants.
 func (v Variant) Valid() bool {
+	if v == VariantMotionCN || v == VariantMotionIntl {
+		return true
+	}
 	for _, x := range AllVariants {
 		if x == v {
 			return true
@@ -243,16 +246,24 @@ func ResolveVariant(product string, isIntl bool) Variant {
 	case "watcha":
 		return VariantWatcha
 	case "motion":
-		if isIntl {
-			return VariantMotionIntl
-		}
-		return VariantMotionCN
+		return VariantMotion
 	default:
 		if isIntl {
 			return VariantStandardIntl
 		}
 		return VariantStandardCN
 	}
+}
+
+// Resolve the shared Motion selection only when choosing the URL and cache directory.
+func (v Variant) downloadVariant(origin string) Variant {
+	if v != VariantMotion {
+		return v
+	}
+	if IsIntlOrigin(origin) {
+		return VariantMotionIntl
+	}
+	return VariantMotionCN
 }
 
 // Addresses returns the expected filename -> flash offset map for variant.
@@ -339,6 +350,7 @@ func Download(
 	if hc == nil {
 		hc = &http.Client{Timeout: 120 * time.Second}
 	}
+	variant = variant.downloadVariant(origin)
 	base := strings.TrimRight(strings.TrimSpace(origin), "/") + "/assets/firmwares/" + string(variant)
 
 	getBytes := func(u string) ([]byte, error) {
@@ -616,7 +628,10 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 	if len(table) != 3072 {
 		return fmt.Errorf("%w: partition table size %d, want 3072", ErrCorrupt, len(table))
 	}
-	parts := parsePartitions(table)
+	parts, err := parsePartitions(table)
+	if err != nil {
+		return err
+	}
 	need := func(name string, off, sz int) error {
 		p, ok := parts[name]
 		if !ok || p[0] != off || p[1] != sz {
@@ -642,10 +657,17 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 			return fmt.Errorf("%w: petart segment size invalid", ErrCorrupt)
 		}
 	} else if variant.IsMotion() {
-		if err := need("legacy_cardid", CardIDOffset, CardIDSize); err != nil {
-			if err2 := need("cardid", CardIDOffset, CardIDSize); err2 != nil {
-				return err
-			}
+		_, legacy := parts["legacy_cardid"]
+		_, current := parts["cardid"]
+		if legacy == current {
+			return fmt.Errorf("%w: expected exactly one Motion identity partition", ErrCorrupt)
+		}
+		identity := "cardid"
+		if legacy {
+			identity = "legacy_cardid"
+		}
+		if err := need(identity, CardIDOffset, CardIDSize); err != nil {
+			return err
 		}
 		if err := need("netcfg", netcfgOffset, netcfgSize); err != nil {
 			return err
@@ -714,7 +736,7 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 	return nil
 }
 
-func parsePartitions(table []byte) map[string][2]int {
+func parsePartitions(table []byte) (map[string][2]int, error) {
 	out := map[string][2]int{}
 	for i := 0; i+32 <= len(table) && table[i] == 0xAA && table[i+1] == 0x50; i += 32 {
 		raw := table[i+12 : i+28]
@@ -723,7 +745,11 @@ func parsePartitions(table []byte) map[string][2]int {
 		}
 		off := int(binary.LittleEndian.Uint32(table[i+4 : i+8]))
 		sz := int(binary.LittleEndian.Uint32(table[i+8 : i+12]))
-		out[string(raw)] = [2]int{off, sz}
+		name := string(raw)
+		if _, exists := out[name]; exists && (name == "cardid" || name == "legacy_cardid") {
+			return nil, fmt.Errorf("%w: duplicate identity partition %s", ErrCorrupt, name)
+		}
+		out[name] = [2]int{off, sz}
 	}
-	return out
+	return out, nil
 }

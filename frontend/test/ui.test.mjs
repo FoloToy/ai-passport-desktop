@@ -213,3 +213,26 @@ test('Startup defers poll until DOMContentLoaded, guards late-loaded hooks, and 
     'limit=30&offset=60&tag=entry%3Amultiplayer&sort=hearts',
   );
 });
+
+test('Motion has one restore choice for manual selection and SN matching in both languages', async () => {
+  const tools = fs.readFileSync(new URL('../tools.js', import.meta.url), 'utf8');
+  for (const [lang, title] of [['zh', 'Motion 体感版'], ['en', 'Motion Edition']]) {
+    const I18N = { zh: {}, en: {} };
+    const S = { restore: {} };
+    const ctx = vm.createContext({
+      I18N, S, actions: {}, esc: String, t: key => I18N[lang][key],
+      api: async () => ({ product: 'motion', variant: 'ai-passport-motion' }),
+      parseRoute: () => ({ tool: 'restore' }), render: () => {},
+    });
+    vm.runInContext(tools, ctx);
+    const manual = ctx.renderRestoreVariantPicker(false);
+    assert.equal((manual.match(/data-variant="ai-passport-motion[^"]*"/g) || []).length, 1);
+    assert.ok(manual.includes('data-variant="ai-passport-motion"'));
+    assert.ok(manual.includes('<b>' + title + '</b>'));
+    await ctx.lookupRestoreSn('aabbccddeeff');
+    assert.equal(S.restore.variant, 'ai-passport-motion');
+    const matched = ctx.renderRestoreVariantPicker(false);
+    assert.match(matched, /highlight selected" data-action="pick-restore-variant" data-variant="ai-passport-motion"/);
+    assert.equal((matched.match(/data-variant="ai-passport-motion[^"]*"/g) || []).length, 1);
+  }
+});
