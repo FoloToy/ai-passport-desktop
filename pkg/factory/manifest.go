@@ -291,7 +291,7 @@ func Addresses(variant Variant) map[string]int {
 	if variant == VariantTrae {
 		m["recovery.bin"] = traeRecOffset
 	}
-	if variant == VariantStandardIntl {
+	if variant == VariantStandardCN || variant == VariantStandardIntl {
 		m["Passport-Play-Installer.bin"] = installerOffset
 	}
 	return m
@@ -304,7 +304,7 @@ func acceptedAddresses(variant Variant) map[string]int {
 	if variant.IsMotion() {
 		m["AI-Passport-Default.bin"] = factoryAppOffset
 		m["Passport-Wireless-Installer.bin"] = installerOffset
-	} else if variant == VariantStandardIntl {
+	} else if variant == VariantStandardCN || variant == VariantStandardIntl {
 		m["Passport-Wireless-Installer.bin"] = installerOffset
 	}
 	return m
@@ -614,7 +614,7 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 	if variant == VariantTrae {
 		appOffsets = append(appOffsets, traeRecOffset)
 	}
-	if variant.IsMotion() || variant == VariantStandardIntl {
+	if variant.IsMotion() || variant == VariantStandardCN || variant == VariantStandardIntl {
 		appOffsets = append(appOffsets, installerOffset)
 	}
 	for _, at := range appOffsets {
@@ -700,7 +700,7 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 			if rec := by[traeRecOffset]; len(rec) == 0 || len(rec) > traeRecSize {
 				return fmt.Errorf("%w: trae recovery size invalid", ErrCorrupt)
 			}
-		case VariantStandardIntl:
+		case VariantStandardCN, VariantStandardIntl:
 			if err := need("imguser", 3514368, 131072); err != nil {
 				return err
 			}
@@ -712,13 +712,6 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 			}
 			if inst := by[installerOffset]; len(inst) == 0 || len(inst) > installerSize {
 				return fmt.Errorf("%w: installer segment size invalid", ErrCorrupt)
-			}
-		case VariantStandardCN:
-			if _, ok := parts["recovery"]; ok {
-				return fmt.Errorf("%w: standard CN firmware must not have recovery", ErrCorrupt)
-			}
-			if err := need("imguser", 3514368, 131072); err != nil {
-				return err
 			}
 		default:
 			return fmt.Errorf("%w: unsupported variant %q", ErrCorrupt, variant)
