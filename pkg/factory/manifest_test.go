@@ -224,3 +224,91 @@ func TestMotionIdentityPartition(t *testing.T) {
 		})
 	}
 }
+
+func TestDownloadStandardCNManifestAndCheck(t *testing.T) {
+	boot := append([]byte{0xE9}, make([]byte, 255)...)
+	table := makePartitionTable([][3]any{
+		{"factory", factoryAppOffset, 3145728},
+		{"cardid", CardIDOffset, CardIDSize},
+		{"imguser", 3514368, 131072},
+		{"imgava", imgavaOffset, 1048576},
+		{"netcfg", netcfgOffset, netcfgSize},
+		{"recovery", installerOffset, installerSize},
+	})
+	legacyTable := makePartitionTable([][3]any{
+		{"factory", factoryAppOffset, 3145728},
+		{"cardid", CardIDOffset, CardIDSize},
+		{"imguser", 3514368, 131072},
+		{"imgava", imgavaOffset, 1048576},
+	})
+	app := append([]byte{0xE9}, make([]byte, 1023)...)
+	ava := append([]byte("AVA1"), make([]byte, 1048576-4)...)
+	inst := append([]byte{0xE9}, make([]byte, 511)...)
+	blobs := map[string][]byte{
+		"bootloader.bin":              boot,
+		"partition-table.bin":         table,
+		"trae_card.bin":               app,
+		"imgava.bin":                  ava,
+		"Passport-Play-Installer.bin": inst,
+	}
+	addrs := Addresses(VariantStandardCN)
+	if len(addrs) != 5 || addrs["Passport-Play-Installer.bin"] != installerOffset {
+		t.Fatalf("unexpected Standard CN addresses: %v", addrs)
+	}
+	var files []manifestFile
+	for name, b := range blobs {
+		sum := sha256.Sum256(b)
+		files = append(files, manifestFile{
+			Name: name, Address: addrs[name], Size: len(b), SHA256: hex.EncodeToString(sum[:]),
+		})
+	}
+	manBytes, _ := json.Marshal(manifestDoc{
+		Version:         "1.2.6-preview.1",
+		FirmwareCommit:  "4876d30430964e1d8d454aeb878b3db3a3846316",
+		ProductKey:      "folotoy",
+		HardwareVersion: "v1.0.0",
+		Files:           files,
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/assets/firmwares/ai-passport-default/manifest.json" {
+			_, _ = w.Write(manBytes)
+			return
+		}
+		for name, b := range blobs {
+			if r.URL.Path == "/assets/firmwares/ai-passport-default/"+name {
+				_, _ = w.Write(b)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	img, err := Download(context.Background(), srv.Client(), srv.URL, VariantStandardCN, t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("Download(VariantStandardCN) failed: %v", err)
+	}
+	if img.Version != "1.2.6-preview.1" || len(img.Segments) != 5 {
+		t.Fatalf("unexpected Standard CN download: ver=%s segs=%d", img.Version, len(img.Segments))
+	}
+
+	// Legacy 4-file table or missing installer must be rejected.
+	legacySegs := []esp.Segment{
+		{Offset: 0, Data: boot},
+		{Offset: partTableOffset, Data: legacyTable},
+		{Offset: factoryAppOffset, Data: app},
+		{Offset: imgavaOffset, Data: ava},
+	}
+	if err := CheckManifestSegments(legacySegs, VariantStandardCN); err == nil {
+		t.Fatal("expected legacy 4-file Standard CN table to fail")
+	}
+	missingInstSegs := []esp.Segment{
+		{Offset: 0, Data: boot},
+		{Offset: partTableOffset, Data: table},
+		{Offset: factoryAppOffset, Data: app},
+		{Offset: imgavaOffset, Data: ava},
+	}
+	if err := CheckManifestSegments(missingInstSegs, VariantStandardCN); err == nil {
+		t.Fatal("expected Standard CN without installer segment to fail")
+	}
+}
