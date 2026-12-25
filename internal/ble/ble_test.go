@@ -15,7 +15,9 @@ type fakeRadio struct {
 	mu      sync.Mutex
 	adverts []Advert
 	p       *fakePeripheral
+	periphs map[string]*fakePeripheral
 	gone    func()
+	gones   map[string]func()
 }
 
 func (f *fakeRadio) Enable() error { return nil }
@@ -29,12 +31,23 @@ func (f *fakeRadio) Scan(ctx context.Context, found func(Advert)) error {
 }
 
 func (f *fakeRadio) Connect(_ context.Context, id string, gone func()) (Peripheral, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.periphs != nil {
+		p, ok := f.periphs[id]
+		if !ok {
+			return nil, ErrUnknownDevice
+		}
+		if f.gones == nil {
+			f.gones = map[string]func(){}
+		}
+		f.gones[id] = gone
+		return p, nil
+	}
 	if id != "dev1" {
 		return nil, ErrUnknownDevice
 	}
-	f.mu.Lock()
 	f.gone = gone
-	f.mu.Unlock()
 	return f.p, nil
 }
 
@@ -191,5 +204,51 @@ func TestUnknownDeviceAndNoRadio(t *testing.T) {
 	call(t, none, "GET", "state", nil, &st)
 	if st["supported"] != false {
 		t.Fatalf("%v", st)
+	}
+}
+
+func TestMultipleSimultaneousConnections(t *testing.T) {
+	p1 := &fakePeripheral{}
+	p2 := &fakePeripheral{}
+	radio := &fakeRadio{
+		adverts: []Advert{
+			{ID: "pad-1", Name: "Passport-0001", RSSI: -50, Services: []string{"97c10001-46f9-4b71-b6df-0c6cde4117a0"}},
+			{ID: "pad-2", Name: "Passport-0002", RSSI: -55, Services: []string{"97c10001-46f9-4b71-b6df-0c6cde4117a0"}},
+		},
+		periphs: map[string]*fakePeripheral{"pad-1": p1, "pad-2": p2},
+	}
+	b := New(radio)
+	defer b.Close()
+	if code := call(t, b, "POST", "scan", map[string]any{"seconds": 5}, nil); code != 200 {
+		t.Fatal("scan", code)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	var c1, c2 struct {
+		Conn int    `json:"conn"`
+		Name string `json:"name"`
+	}
+	if code := call(t, b, "POST", "connect", map[string]any{"id": "pad-1"}, &c1); code != 200 || c1.Conn == 0 {
+		t.Fatalf("connect pad-1: %d %+v", code, c1)
+	}
+	if code := call(t, b, "POST", "connect", map[string]any{"id": "pad-2"}, &c2); code != 200 || c2.Conn == 0 || c2.Conn == c1.Conn {
+		t.Fatalf("connect pad-2: %d %+v", code, c2)
+	}
+	if p1.closed || p2.closed {
+		t.Fatal("connecting pad-2 must not close pad-1")
+	}
+	enc := base64.StdEncoding.EncodeToString
+	if code := call(t, b, "POST", "write", map[string]any{"conn": c1.Conn, "service": "s", "char": "c", "data": []string{enc([]byte{1, 1, 1})}}, nil); code != 200 {
+		t.Fatalf("write pad-1 failed: %d", code)
+	}
+	if code := call(t, b, "POST", "write", map[string]any{"conn": c2.Conn, "service": "s", "char": "c", "data": []string{enc([]byte{1, 1, 2})}}, nil); code != 200 {
+		t.Fatalf("write pad-2 failed: %d", code)
+	}
+	if len(p1.writes) != 1 || len(p2.writes) != 1 {
+		t.Fatalf("expected writes on both pads: p1=%d p2=%d", len(p1.writes), len(p2.writes))
+	}
+	call(t, b, "POST", "close", map[string]any{"conn": c1.Conn}, nil)
+	if !p1.closed || p2.closed {
+		t.Fatalf("closing pad-1 should leave pad-2 open: p1=%v p2=%v", p1.closed, p2.closed)
 	}
 }

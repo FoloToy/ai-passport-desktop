@@ -434,3 +434,90 @@ func TestServerPaginatedCatalogPlaysAndPlayDetail(t *testing.T) {
 		t.Fatalf("unexpected play detail: %+v", play)
 	}
 }
+
+func TestMotionGamesAPIAndAssetProxy(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/motion-games":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"games":[{"id":"community-dash","slug":"community-dash","entryUrl":"/motion-games/community-dash/index.html","title":{"zh":"星际冲刺","en":"Star Dash"}}]}`))
+		case "/motion-games/index.html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Frame-Options", "DENY")
+			_, _ = w.Write([]byte(`<!doctype html><html><head><title>Bay Run</title></head><body><h1>Race</h1></body></html>`))
+		case "/motion-games/coast.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("JPEGDATA"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	st, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sm := syncer.New(syncer.NewClient(upstream.URL, "test"))
+	r := device.Runner{List: func() ([]device.Candidate, error) { return nil, nil }}
+	s := New("test", st, sm, flasher.New(r), r)
+
+	// 1. /api/motion-games requires X-Plays-Token and proxies upstream JSON.
+	if w := do(s, "GET", "/api/motion-games", "", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("missing token: got %d, want 403", w.Code)
+	}
+	wAPI := do(s, "GET", "/api/motion-games", s.Token, "")
+	if wAPI.Code != http.StatusOK || !strings.Contains(wAPI.Body.String(), `"community-dash"`) {
+		t.Fatalf("motion-games API proxy failed: %d %s", wAPI.Code, wAPI.Body.String())
+	}
+
+	// 2. /motion-games/index.html injects polyfill script, sets iframe-friendly CSP, and strips X-Frame-Options.
+	wHTML := do(s, "GET", "/motion-games/index.html?lang=zh", "", "")
+	if wHTML.Code != http.StatusOK {
+		t.Fatalf("html proxy failed: %d", wHTML.Code)
+	}
+	if !strings.Contains(wHTML.Body.String(), `<script src="/motion-pad-polyfill.js"></script>`) {
+		t.Fatalf("polyfill script not injected: %s", wHTML.Body.String())
+	}
+	if csp := wHTML.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "'unsafe-eval'") {
+		t.Fatalf("unexpected game CSP: %s", csp)
+	}
+	if xfo := wHTML.Header().Get("X-Frame-Options"); xfo != "" {
+		t.Fatalf("X-Frame-Options should be cleared, got %q", xfo)
+	}
+
+	// 3. Static binary asset passes through untouched.
+	wImg := do(s, "GET", "/motion-games/coast.jpg", "", "")
+	if wImg.Code != http.StatusOK || wImg.Body.String() != "JPEGDATA" {
+		t.Fatalf("asset proxy failed: %d %q", wImg.Code, wImg.Body.String())
+	}
+
+	// 4. Path traversal attempts are rejected with 400.
+	for _, bad := range []string{
+		"/motion-games/../api/state",
+		"/motion-games/race/../../etc/passwd",
+		"/motion-games/%2e%2e/secret",
+		"/motion-games/foo\\bar",
+	} {
+		req := httptest.NewRequest("GET", "http://example.local"+bad, nil)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("traversal %q: got %d, want 400", bad, rec.Code)
+		}
+	}
+
+	// 5. Offline upstream returns 502 with structured JSON error.
+	upstream.Close()
+	wDown := do(s, "GET", "/api/motion-games", s.Token, "")
+	if wDown.Code != http.StatusBadGateway || !strings.Contains(wDown.Body.String(), `"code":"network"`) {
+		t.Fatalf("offline motion-games should return 502 structured JSON, got %d %s", wDown.Code, wDown.Body.String())
+	}
+
+	// 6. Main shell CSP allows same-origin iframe and motion media while keeping style-src 'self'.
+	wMain := do(s, "GET", "/", "", "")
+	mainCSP := wMain.Header().Get("Content-Security-Policy")
+	if !strings.Contains(mainCSP, "frame-src 'self'") || !strings.Contains(mainCSP, "media-src 'self'") || strings.Contains(mainCSP, "style-src 'self' 'unsafe-inline'") {
+		t.Fatalf("unexpected main shell CSP: %s", mainCSP)
+	}
+}

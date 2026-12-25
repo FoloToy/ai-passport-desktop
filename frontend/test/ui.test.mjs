@@ -60,7 +60,7 @@ test('Motion detection, device filter, cards, and canonical DeviceIcon SVG', () 
   assert.doesNotMatch(fallbackCard, /chip cyan/);
 });
 
-test('Top navigation has 3 main tabs with Search button between Plays and Me', () => {
+test('Top navigation has 4 main tabs (Device, Plays, Motion, Me) with Search button before Me', () => {
   let navHtml = '';
   let route = { name: 'library' };
   const ctx = vm.createContext({
@@ -69,33 +69,44 @@ test('Top navigation has 3 main tabs with Search button between Plays and Me', (
     libraryHash: () => '#/',
     renderTopRight: () => {},
     esc: v => String(v ?? ''),
-    t: k => ({ nav_device: '设备', nav_plays: '玩法', nav_search: '搜索', nav_me: '我的' }[k] || k),
+    t: k => ({ nav_device: '设备', nav_plays: '玩法', nav_motion: '体感专区', nav_search: '搜索', nav_me: '我的' }[k] || k),
     S: { appUpdate: { data: { available: true } }, view: { q: '' }, modal: null },
   });
   vm.runInContext(extract('deviceIconSvg'), ctx);
   vm.runInContext(extract('playsIconSvg'), ctx);
+  vm.runInContext(extract('motionIconSvg'), ctx);
   vm.runInContext(extract('meIconSvg'), ctx);
   vm.runInContext(extract('searchIconSvg'), ctx);
   vm.runInContext(extract('renderTop'), ctx);
 
   ctx.renderTop();
   const links = navHtml.match(/<a\b[^>]*>[\s\S]*?<\/a>/g) || [];
-  assert.equal(links.length, 3, 'exactly 3 top nav tab links');
+  assert.equal(links.length, 4, 'exactly 4 top nav tab links');
   assert.match(links[0], /href="#\/device"/);
   assert.match(links[0], /class="device-icon"/);
   assert.match(links[0], /<span>设备<\/span>/);
   assert.match(links[1], /class="active"/);
   assert.match(links[1], /class="nav-icon"/);
   assert.match(links[1], /<span>玩法<\/span>/);
-  assert.match(links[2], /href="#\/me"/);
-  assert.match(links[2], /class="nav-icon"/);
-  assert.match(links[2], /<span>我的<\/span>/);
-  assert.match(links[2], /class="nav-dot"/);
+  assert.match(links[2], /href="#\/motion"/);
+  assert.match(links[2], /<span>体感专区<\/span>/);
+  assert.match(links[3], /href="#\/me"/);
+  assert.match(links[3], /class="nav-icon"/);
+  assert.match(links[3], /<span>我的<\/span>/);
+  assert.match(links[3], /class="nav-dot"/);
   assert.doesNotMatch(navHtml, /href="#\/tools"/);
   const playsIdx = navHtml.indexOf('<span>玩法</span>');
+  const motionIdx = navHtml.indexOf('<span>体感专区</span>');
   const searchIdx = navHtml.indexOf('data-action="open-search"');
   const meIdx = navHtml.indexOf('<span>我的</span>');
-  assert.ok(playsIdx >= 0 && searchIdx > playsIdx && meIdx > searchIdx, 'search button sits between Plays and Me');
+  assert.ok(playsIdx >= 0 && motionIdx > playsIdx && searchIdx > motionIdx && meIdx > searchIdx, 'Motion sits right after Plays, Search sits before Me');
+
+  // Motion route activates Motion tab
+  route = { name: 'motion', game: 'race' };
+  ctx.renderTop();
+  const motionLinks = navHtml.match(/<a\b[^>]*>[\s\S]*?<\/a>/g) || [];
+  assert.match(motionLinks[2], /class="active"/);
+  assert.doesNotMatch(motionLinks[1], /class="active"/);
 
   // Tools sub-routes keep the Device tab active
   route = { name: 'tools', tool: 'restore' };
@@ -179,7 +190,13 @@ test('CSS hygiene, badge contrast, pp-card isolation, 3:4 thumbnails, and CSP co
     const matches = css.match(new RegExp(`^${escaped}\\s*\\{`, 'gm')) || [];
     assert.equal(matches.length, 1, `selector ${sel} must not be duplicated`);
   }
-  for (const [name, content] of [['index.html', html], ['app.js', source], ['community.js', community], ['tools.js', tools], ['ble.js', ble]]) {
+  const motionInput = fs.readFileSync(new URL('../motion-input.js', import.meta.url), 'utf8');
+  const motionZone = fs.readFileSync(new URL('../motion-zone.js', import.meta.url), 'utf8');
+  const motionPolyfill = fs.readFileSync(new URL('../motion-pad-polyfill.js', import.meta.url), 'utf8');
+  for (const [name, content] of [
+    ['index.html', html], ['app.js', source], ['community.js', community], ['tools.js', tools], ['ble.js', ble],
+    ['motion-input.js', motionInput], ['motion-zone.js', motionZone], ['motion-pad-polyfill.js', motionPolyfill],
+  ]) {
     assert.doesNotMatch(content, /\bstyle="/, `${name} must not contain inline style="..." attributes (CSP style-src 'self')`);
   }
 });

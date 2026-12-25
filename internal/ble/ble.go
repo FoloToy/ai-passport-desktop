@@ -147,7 +147,7 @@ func (c *conn) after(seq int) ([]event, bool, <-chan struct{}) {
 	return out, c.alive, c.wake
 }
 
-// Bridge serves /api/ble/*. One device is connected at a time, like the Android app.
+// Bridge serves /api/ble/*. Supports multiple simultaneous connections (e.g. P1–P4 Motion Pads).
 type Bridge struct {
 	radio Radio
 
@@ -159,14 +159,14 @@ type Bridge struct {
 	scanStop  context.CancelFunc
 	scanUntil time.Time
 	scanErr   error
-	conn      *conn
+	conns     map[int]*conn
 	nextConn  int
 	now       func() time.Time
 }
 
 // New returns a bridge over radio; nil means this build has no Bluetooth.
 func New(radio Radio) *Bridge {
-	return &Bridge{radio: radio, devices: map[string]*seen{}, now: time.Now}
+	return &Bridge{radio: radio, devices: map[string]*seen{}, conns: map[int]*conn{}, now: time.Now}
 }
 
 func (b *Bridge) enable() error {
@@ -316,8 +316,14 @@ func (b *Bridge) connect(ctx context.Context, id string) (*conn, error) {
 	}
 	b.stopScan()
 	b.mu.Lock()
-	old := b.conn
-	b.conn = nil
+	var old *conn
+	for cid, existing := range b.conns {
+		if existing.device == id {
+			old = existing
+			delete(b.conns, cid)
+			break
+		}
+	}
 	name := ""
 	if s := b.devices[id]; s != nil {
 		name = s.Name
@@ -342,7 +348,7 @@ func (b *Bridge) connect(ctx context.Context, id string) (*conn, error) {
 	}
 	c.p = p
 	b.mu.Lock()
-	b.conn = c
+	b.conns[c.id] = c
 	b.mu.Unlock()
 	return c, nil
 }
@@ -353,10 +359,11 @@ var ErrUnknownDevice = errors.New("device not found; scan again")
 func (b *Bridge) get(id int) (*conn, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.conn == nil || b.conn.id != id {
+	c := b.conns[id]
+	if c == nil {
 		return nil, coded(CodeGone, errors.New("bluetooth disconnected"))
 	}
-	return b.conn, nil
+	return c, nil
 }
 
 // gatt runs one operation on a live connection.
@@ -385,17 +392,23 @@ func (b *Bridge) gatt(id int, fn func(*conn) error) error {
 
 func (b *Bridge) closeConn(id int) {
 	b.mu.Lock()
-	c := b.conn
-	if c == nil || (id != 0 && c.id != id) {
-		b.mu.Unlock()
-		return
+	var list []*conn
+	if id == 0 {
+		for cid, c := range b.conns {
+			list = append(list, c)
+			delete(b.conns, cid)
+		}
+	} else if c := b.conns[id]; c != nil {
+		list = append(list, c)
+		delete(b.conns, id)
 	}
-	b.conn = nil
 	b.mu.Unlock()
-	c.op.Lock()
-	_ = c.p.Close()
-	c.op.Unlock()
-	c.drop()
+	for _, c := range list {
+		c.op.Lock()
+		_ = c.p.Close()
+		c.op.Unlock()
+		c.drop()
+	}
 }
 
 // Close disconnects and stops scanning (app exit).
