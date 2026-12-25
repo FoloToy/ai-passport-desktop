@@ -8,7 +8,7 @@ const TOKEN = meta('plays-token');
 /* ---------------- i18n ---------------- */
 const I18N = {
   zh: {
-    nav_library: '玩法社区', nav_settings: '设置',
+    nav_library: '玩法社区', nav_motion: '体感专区', nav_settings: '设置',
     sidebar_title: '玩法分类', all_plays: '全部玩法', topics: '专题',
     hero_title: '玩法社区', hero_count: '款玩法', hero_sub: '把喜欢的创意，写进你的 AI Passport',
     featured_kicker: 'Curated by AI Passport', featured: '官方精选', featured_badge: '官方精选',
@@ -136,7 +136,7 @@ const I18N = {
     err_backup_dir: '无法写入备份目录。', err_not_cancellable: '已开始写入，为避免设备损坏，会等写入和校验完成。', err_cancelled: '已停止。',
   },
   en: {
-    nav_library: 'Plays', nav_settings: 'Settings',
+    nav_library: 'Plays', nav_motion: 'Motion', nav_settings: 'Settings',
     sidebar_title: 'Categories', all_plays: 'All Apps', topics: 'Collections',
     hero_title: 'Plays', hero_count: 'plays', hero_sub: 'Flash ideas you love onto your AI Passport',
     featured_kicker: 'Curated by AI Passport', featured: 'Official Picks', featured_badge: 'Official Pick',
@@ -365,6 +365,16 @@ function meIconSvg(size = 18, selected = false) {
 
 function searchIconSvg(size = 16) {
   return `<svg class="nav-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>`;
+}
+
+/** 24x24 Motion Zone gamepad nav icon. */
+function motionIconSvg(size = 18, selected = false) {
+  const fill = selected ? 'fill="currentColor" fill-opacity="0.22"' : 'fill="none"';
+  return `<svg class="nav-icon" width="${size}" height="${size}" viewBox="0 0 24 24" ${fill} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">`
+    + '<path d="M6.5 7.5h11a4.5 4.5 0 0 1 4.4 5.4l-.9 4.2a2.6 2.6 0 0 1-4.5 1.1l-1.9-2a1.6 1.6 0 0 0-1.15-.5h-2.9a1.6 1.6 0 0 0-1.15.5l-1.9 2a2.6 2.6 0 0 1-4.5-1.1l-.9-4.2A4.5 4.5 0 0 1 6.5 7.5Z"/>'
+    + '<path d="M8.5 10.5v3M7 12h3"/>'
+    + '<circle cx="15.2" cy="11.2" r=".9" fill="currentColor" stroke="none"/>'
+    + '<circle cx="17.2" cy="12.8" r=".9" fill="currentColor" stroke="none"/></svg>';
 }
 
 /* ---------------- API ---------------- */
@@ -633,6 +643,7 @@ function parseRoute() {
   const [path, query] = h.split('?');
   const params = new URLSearchParams(query || '');
   if (path.startsWith('/play/')) return { name: 'library', play: decodeURIComponent(path.slice(6)), params };
+  if (path === '/motion' || path.startsWith('/motion/')) return { name: 'motion', game: path.length > 8 ? decodeURIComponent(path.slice(8)) : '', params };
   if (path === '/settings') return { name: 'settings', params };
   if (path === '/device' || path.startsWith('/device/')) return { name: 'device', sub: path.slice(8), params };
   if (path === '/restore') return { name: 'tools', tool: 'restore', params };
@@ -683,6 +694,7 @@ function renderTop() {
   const r = parseRoute();
   const isDevice = r.name === 'device' || r.name === 'tools';
   const isPlays = r.name === 'library';
+  const isMotion = r.name === 'motion';
   const isMe = r.name === 'me' || r.name === 'settings';
   const hasUpdate = !!(S.appUpdate.data && S.appUpdate.data.available);
   const searchOpen = S.modal === 'search';
@@ -690,6 +702,7 @@ function renderTop() {
   $('#topnav').innerHTML = `
     <a href="#/device" class="${isDevice ? 'active' : ''}">${deviceIconSvg(18, isDevice)}<span>${t('nav_device')}</span></a>
     <a href="${libraryHash()}" class="${isPlays ? 'active' : ''}">${playsIconSvg(18, isPlays)}<span>${t('nav_plays')}</span></a>
+    <a href="#/motion" class="${isMotion ? 'active' : ''}">${motionIconSvg(18, isMotion)}<span>${t('nav_motion')}</span></a>
     <button type="button" class="nav-search${searchOpen || activeQ ? ' active' : ''}" data-action="open-search" aria-label="${esc(t('nav_search'))}">${searchIconSvg(18)}<span>${activeQ ? esc(activeQ) : t('nav_search')}</span></button>
     <a href="#/me" class="${isMe ? 'active' : ''}">${meIconSvg(18, isMe)}<span>${t('nav_me')}</span>${hasUpdate ? '<span class="nav-dot"></span>' : ''}</a>`;
   renderTopRight();
@@ -727,7 +740,12 @@ function render() {
   const r = parseRoute();
   const lib = S.server.library;
   const app = $('#app');
-  if (r.name === 'settings') {
+  if (r.name !== 'motion' && typeof window.MotionZoneUI === 'object' && window.MotionZoneUI && typeof window.MotionZoneUI.cleanup === 'function') {
+    window.MotionZoneUI.cleanup();
+  }
+  if (r.name === 'motion') {
+    app.innerHTML = typeof window.MotionZoneUI === 'object' && window.MotionZoneUI ? window.MotionZoneUI.render(r) : '';
+  } else if (r.name === 'settings') {
     app.innerHTML = renderSettings();
   } else if (r.name === 'device') {
     app.innerHTML = r.sub ? renderBleDevice(r.sub) : renderDevice();
@@ -748,6 +766,9 @@ function render() {
   renderedRoute = location.hash;
   applyWidths(app);
   renderModal();
+  if (r.name === 'motion' && typeof window.MotionZoneUI === 'object' && window.MotionZoneUI && typeof window.MotionZoneUI.afterRender === 'function') {
+    window.MotionZoneUI.afterRender();
+  }
   if (r.name === 'settings') refreshUsage();
   if (typeof watchUsb === 'function') watchUsb((r.name === 'device' && !r.sub) || r.name === 'tools');
   if (typeof bleAfterRender === 'function') bleAfterRender();
@@ -2149,6 +2170,9 @@ document.addEventListener('input', ev => {
   }, 160);
 });
 document.addEventListener('keydown', ev => {
+  if (typeof window.MotionZoneUI === 'object' && window.MotionZoneUI && (window.MotionZoneUI.isBigScreen() || window.MotionZoneUI.isPickerOpen())) {
+    return;
+  }
   if (ev.key === 'Enter' && ev.target && ev.target.id === 'top-search-input') {
     ev.preventDefault();
     commitSearch(S.search.q);

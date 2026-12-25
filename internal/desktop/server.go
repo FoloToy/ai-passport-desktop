@@ -96,7 +96,7 @@ func New(version string, st *settings.Store, sm *syncer.Manager, fm *flasher.Man
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob: https://ai-passport.folotoy.cn https://ai-passport.folotoy.com https://s.folotoy.cn https://cdn-passport.folotoy.cn https://cdn-passport.folotoy.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; img-src 'self' data: blob: https://ai-passport.folotoy.cn https://ai-passport.folotoy.com https://s.folotoy.cn https://cdn-passport.folotoy.cn https://cdn-passport.folotoy.com; media-src 'self' data: blob: https://ai-passport.folotoy.cn https://ai-passport.folotoy.com https://s.folotoy.cn https://cdn-passport.folotoy.cn https://cdn-passport.folotoy.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		w.Header().Set("Cache-Control", "no-store")
@@ -105,6 +105,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.api(w, r)
+	case strings.HasPrefix(r.URL.Path, "/motion-games/"):
+		s.serveMotionAsset(w, r)
 	case strings.HasPrefix(r.URL.Path, "/media/"):
 		s.media(w, r)
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
@@ -247,6 +249,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			reply(w, 200, up)
+		case "/api/motion-games":
+			s.serveMotionGamesAPI(w, r)
 		default:
 			http.NotFound(w, r)
 		}
