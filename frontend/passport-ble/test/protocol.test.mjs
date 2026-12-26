@@ -6,6 +6,7 @@ import { md5, sha256, aesCfb, crc32, crc16 } from '../crypto.js';
 import * as blufi from '../blufi.js';
 import * as rec from '../recovery.js';
 import * as wc from '../workcard.js';
+import { Mode, classify, setLanguage } from '../index.js';
 import { hex, utf8 } from '../util.js';
 
 const sizes = [0, 1, 55, 56, 63, 64, 65, 1000, 4096 + 7];
@@ -127,4 +128,90 @@ test('recovery v4.2 single-pass capability flag and Plan B type=3 payload', () =
   const writes = rec.transferWrites(rec.TRANSFER_INSTALL_V2, p2);
   assert.deepEqual([...writes[0]], [0x0a, 3, p2.length & 0xff, p2.length >> 8]);
   assert.ok(writes.every(w => w.length <= 48));
+});
+
+test('BLE classify rejects third-party 0xFFF0/0xFFFF devices while preserving valid AI Passport modes', () => {
+  // Valid AI Passport advertisements
+  assert.equal(classify('BLUFI_FoloPassport', []), Mode.BLUFI);
+  assert.equal(classify('BLUFI_FoloPassport', [blufi.SERVICE]), Mode.BLUFI);
+  assert.equal(classify('FoloToy-Setup', [blufi.SERVICE]), Mode.BLUFI);
+  assert.equal(classify('AI Passport', [blufi.SERVICE]), Mode.BLUFI);
+  assert.equal(classify('AI-PASSPORT-a1b2c3d4e5f6', []), Mode.WORK_CARD);
+  assert.equal(classify('', [wc.SERVICE]), Mode.WORK_CARD);
+  assert.equal(classify('A1B2C3D4E5F6', []), Mode.WORK_CARD);
+  assert.equal(classify('SN-a1b2c3d4e5f6', []), Mode.WORK_CARD);
+  assert.equal(classify('AI-PASSPORT-OTA-a1b2c3d4e5f6', []), Mode.INSTALLER);
+  assert.equal(classify('a1b2c3d4e5f6', [rec.SERVICE]), Mode.INSTALLER);
+  assert.equal(classify('AI-PASSPORT-OTA-a1b2c3d4e5f6', [rec.SERVICE]), Mode.INSTALLER);
+
+  // Third-party generic 16-bit 0xFFF0 / 0xFFFF devices must be rejected (#68 parity)
+  assert.equal(classify('Headphones', []), null);
+  assert.equal(classify('@26B90200', [rec.SERVICE]), null);
+  assert.equal(classify('', [rec.SERVICE]), null);
+  assert.equal(classify('SmartLock', [rec.SERVICE]), null);
+  assert.equal(classify('Mi Scale', [blufi.SERVICE]), null);
+  assert.equal(classify('', [blufi.SERVICE]), null);
+});
+
+test('RecoveryClient.install never treats BLE disconnect without READY as success', async () => {
+  assert.equal(rec.disconnectOutcome(false), rec.OUTCOME_DISCONNECTED_BEFORE_START);
+  assert.equal(rec.disconnectOutcome(true), rec.OUTCOME_DISCONNECTED_DURING_INSTALL);
+
+  // Build valid WIFI_READY and DOWNLOADING status frames
+  const statusFrame = (state, err = 0, received = 0, total = 100) => {
+    const b = new Uint8Array(12);
+    b[0] = state; b[1] = err;
+    const dv = new DataView(b.buffer);
+    dv.setUint32(4, received, true);
+    dv.setUint32(8, total, true);
+    return b;
+  };
+
+  // Case 1: Disconnect during DOWNLOADING without READY -> must reject with ble_disconnected_during_install
+  let statusCb = null;
+  const conn1 = {
+    connected: true,
+    hasService: s => s === rec.SERVICE,
+    read: async (_s, c) => (c === rec.STATUS ? statusFrame(rec.State.WIFI_READY) : new Uint8Array(40)),
+    subscribe: async (_s, c, fn) => { if (c === rec.STATUS) statusCb = fn; },
+    write: async (_s, _c, data) => {
+      if (data[0] === rec.CMD_TRANSFER_COMMIT) {
+        setTimeout(() => {
+          statusCb(statusFrame(rec.State.DOWNLOADING, 0, 50, 100));
+          conn1.connected = false;
+        }, 10);
+      }
+    },
+  };
+  const client1 = new rec.RecoveryClient(conn1);
+  client1.onStatus(() => {});
+  await conn1.subscribe(rec.SERVICE, rec.STATUS, v => client1.setStatus(rec.parseStatus(v)));
+  setLanguage('zh');
+  await assert.rejects(
+    () => client1.install('https://example.com/fw.bin', 1024, 'ab'.repeat(32), 0x10000),
+    err => err.code === 'ble_disconnected_during_install' && /未能确认设备是否完成安装并重启/.test(err.message),
+  );
+
+  // Case 2: In-flight READY arrives within 300ms window after disconnect -> succeeds
+  let statusCb2 = null;
+  const conn2 = {
+    connected: true,
+    hasService: s => s === rec.SERVICE,
+    read: async (_s, c) => (c === rec.STATUS ? statusFrame(rec.State.WIFI_READY) : new Uint8Array(40)),
+    subscribe: async (_s, c, fn) => { if (c === rec.STATUS) statusCb2 = fn; },
+    write: async (_s, _c, data) => {
+      if (data[0] === rec.CMD_TRANSFER_COMMIT) {
+        setTimeout(() => {
+          statusCb2(statusFrame(rec.State.DOWNLOADING, 0, 80, 100));
+          conn2.connected = false;
+          setTimeout(() => statusCb2(statusFrame(rec.State.READY, 0, 100, 100)), 50);
+        }, 10);
+      }
+    },
+  };
+  const client2 = new rec.RecoveryClient(conn2);
+  await conn2.subscribe(rec.SERVICE, rec.STATUS, v => client2.setStatus(rec.parseStatus(v)));
+  const seenPct = [];
+  await client2.install('https://example.com/fw.bin', 1024, 'ab'.repeat(32), 0x10000, pct => seenPct.push(pct));
+  assert.equal(seenPct.at(-1), 100);
 });

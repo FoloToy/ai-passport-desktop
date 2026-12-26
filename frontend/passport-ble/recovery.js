@@ -123,7 +123,14 @@ export function transferWrites(type, payload) {
   return out;
 }
 
-const SN_NAME = /^(?:AI-PASSPORT-OTA-|SN)?([0-9a-fA-F]{12})$/;
+const SN_NAME = /^(?:AI-PASSPORT-OTA-|SN)?([0-9a-fA-F]{12})$/i;
+
+export const OUTCOME_DISCONNECTED_BEFORE_START = 'disconnected';
+export const OUTCOME_DISCONNECTED_DURING_INSTALL = 'disconnected_during_install';
+
+export function disconnectOutcome(started) {
+  return started ? OUTCOME_DISCONNECTED_DURING_INSTALL : OUTCOME_DISCONNECTED_BEFORE_START;
+}
 
 /** Advertised name is the 12-hex SN, optionally prefixed with AI-PASSPORT-OTA-. */
 export function snFromName(name) {
@@ -228,7 +235,7 @@ export class RecoveryClient {
 
   /**
    * Asks the device to download and install `url` (HTTPS, exact Content-Length, no redirects).
-   * Calls onProgress(0–100); resolves when the device reports READY or reboots after starting.
+   * Calls onProgress(0–100); resolves when the device reports READY.
    */
   async install(url, size, sha256, appOffset, onProgress = () => {}, hints = null) {
     const current = await this.refreshStatus();
@@ -252,13 +259,31 @@ export class RecoveryClient {
       }
       const deadline = Date.now() + 10 * 60000;
       while (!outcome) {
-        if (!this.conn.connected) { outcome = started ? 'ok' : 'disconnected'; break; }
+        if (!this.conn.connected) {
+          // Healthy Recovery sends State.READY and waits 1.2 s before rebooting.
+          // Give any in-flight notification a brief window, then fail rather than
+          // falsely marking a crash or mid-install BLE drop as install_succeeded.
+          await sleep(300);
+          if (!outcome) outcome = disconnectOutcome(started);
+          break;
+        }
         if (Date.now() > deadline) throw new BleError(tr('等待设备安装超时', 'Timed out waiting for the device to install'), 'timeout');
         await sleep(200);
       }
     } finally { off(); }
     if (outcome === 'ok') { onProgress(100); return; }
-    if (outcome === 'disconnected') throw new BleError(tr('蓝牙连接已断开，安装没有开始', "Bluetooth disconnected. The install didn't start."), 'disconnected');
+    if (outcome === OUTCOME_DISCONNECTED_DURING_INSTALL) {
+      throw new BleError(
+        tr(
+          '蓝牙连接已断开，未能确认设备是否完成安装并重启。请查看设备屏幕：若未自动重启或仍停留在安装界面，请重新连接重试，或用数据线更新无线安装器。',
+          'Bluetooth disconnected before completion could be confirmed. Check the device screen; if it did not reboot into the new play, reconnect or update the Wireless Installer over USB.',
+        ),
+        'ble_disconnected_during_install',
+      );
+    }
+    if (outcome === OUTCOME_DISCONNECTED_BEFORE_START) {
+      throw new BleError(tr('蓝牙连接已断开，安装没有开始', "Bluetooth disconnected. The install didn't start."), 'disconnected');
+    }
     const errCode = Number(outcome.split(':')[1]) || 4;
     throw new BleError(installError(errCode), 'ota_error_' + errCode);
   }

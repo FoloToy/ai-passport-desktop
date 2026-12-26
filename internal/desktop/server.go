@@ -98,6 +98,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; img-src 'self' data: blob: https://ai-passport.folotoy.cn https://ai-passport.folotoy.com https://s.folotoy.cn https://cdn-passport.folotoy.cn https://cdn-passport.folotoy.com; media-src 'self' data: blob: https://ai-passport.folotoy.cn https://ai-passport.folotoy.com https://s.folotoy.cn https://cdn-passport.folotoy.cn https://cdn-passport.folotoy.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 	switch {
+	case strings.HasPrefix(r.URL.Path, "/api/motion-games/play/") || strings.HasPrefix(r.URL.Path, "/api/motion-games/media/"):
+		s.serveMotionAsset(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Header.Get("X-Plays-Token") != s.Token {

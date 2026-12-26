@@ -347,12 +347,174 @@ test('Motion Zone Hall and Big Screen Console render parity views and navigation
   assert.equal(ui.isBigScreen(), false);
   assert.equal(consoleHtml, '');
 
-  // 4. Polyfill attaches navigator.bluetooth in same-origin game iframe
+  // 4. Polyfill attaches navigator.bluetooth and touch selection guard in same-origin game iframe
   const childNav = {};
+  const injectedStyles = [];
+  const childDoc = {
+    head: { appendChild: (el) => injectedStyles.push(el) },
+    documentElement: { appendChild: (el) => injectedStyles.push(el) },
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '' }),
+    addEventListener() {},
+  };
   const childWin = { parent: win };
-  const childCtx = vm.createContext({ window: childWin, navigator: childNav });
+  const childCtx = vm.createContext({ window: childWin, document: childDoc, navigator: childNav });
   vm.runInContext(polyfillSource, childCtx);
   assert.ok(childNav.bluetooth, 'polyfill must install navigator.bluetooth');
   assert.equal(typeof childNav.bluetooth.requestDevice, 'function');
   assert.equal(childWin.PassportZone, win.PassportZone);
+  assert.ok(injectedStyles.some((s) => s.id === 'ap-game-touch-guard' && /user-select:none/.test(s.textContent)), 'polyfill must disable text selection in game view');
+});
+
+test('Authoritative motion catalog, PassportGame v2 raw bridge (0xFB + milli-g), and docked Big Screen key bar', async () => {
+  // 1. Authoritative catalog keeps official packaged games with v2 URLs, sortOrder, and localized hints
+  const cat = MI.normalizeMotionCatalog({
+    authoritative: true,
+    games: [
+      {
+        id: 'race',
+        isOfficial: true,
+        sortOrder: 50,
+        entryUrl: '/api/motion-games/play/race/12/index.html',
+        coverUrl: '/api/motion-games/play/race/12/cover.jpg',
+        coverEnUrl: '/api/motion-games/media/race/12/cover-en',
+        lessonZhUrl: '/api/motion-games/media/race/12/lesson-zh',
+        lessonEnUrl: '/api/motion-games/media/race/12/lesson-en',
+        title: { zh: '海湾竞速', en: 'Bay Run' },
+        hint: { zh: '横握 · 倾斜转向', en: 'Hold sideways · tilt to steer' },
+      },
+      {
+        id: 'star-catch',
+        isOfficial: false,
+        sortOrder: 10,
+        entryUrl: '/api/motion-games/play/star-catch/3/index.html',
+        coverUrl: '/api/motion-games/play/star-catch/3/cover.png',
+        title: { zh: '捕星手', en: 'Star Catcher' },
+      },
+    ],
+  });
+  assert.equal(cat.authoritative, true);
+  assert.equal(cat.games.length, 2);
+  assert.equal(cat.games[0].isPackaged, true);
+  assert.equal(cat.games[0].isOfficial, true);
+  assert.equal(cat.games[0].isCommunity, false);
+  assert.equal(MI.motionGameUrl(cat.games[0], 'en'), '/api/motion-games/play/race/12/index.html?lang=en');
+  assert.equal(MI.motionGameArt(cat.games[0], 'en'), '/api/motion-games/media/race/12/cover-en');
+  assert.equal(MI.motionGameLesson(cat.games[0], 'zh'), '/api/motion-games/media/race/12/lesson-zh');
+
+  // 2. PassportGame v2 bridge: hello -> init, 0xFB ACK -> raw claim, 0x06 IMU milli-g (1g=1000) & pilot.*
+  const posted = [];
+  const writes = [];
+  const msgListeners = new Set();
+  const fakeWin = {
+    addEventListener: (t, fn) => { if (t === 'message') msgListeners.add(fn); },
+    removeEventListener: (t, fn) => { if (t === 'message') msgListeners.delete(fn); },
+  };
+  const fakeIframeWin = { postMessage: (data) => posted.push(data) };
+  const fakeIframe = { contentWindow: fakeIframeWin };
+  const input = new EventTarget();
+  const device = Object.assign(new EventTarget(), { name: 'Passport-7A2C', gatt: { connected: true, disconnect() {} } });
+  const output = { writeValueWithResponse: async (buf) => { writes.push(Array.from(buf)); } };
+  const channel = { device, input, output, motionZero: '' };
+  const zone = { device, channels: channel, seats: [channel, undefined, undefined, undefined] };
+
+  let pilotSnap = null;
+  const handle = MI.attachMotionSandboxBridge({
+    iframe: fakeIframe,
+    zone,
+    gameId: 'race',
+    lang: 'zh-CN',
+    region: 'cn',
+    bigScreen: true,
+    lessonZhUrl: '/api/motion-games/media/race/12/lesson-zh',
+    hostWindow: fakeWin,
+    onPilotState: (snap) => { pilotSnap = snap; },
+  });
+
+  const emitFromGame = (data) => {
+    for (const fn of msgListeners) fn({ source: fakeIframeWin, data: { __pm: 1, dir: 'g2h', ...data } });
+  };
+
+  emitFromGame({ type: 'hello' });
+  await Promise.resolve();
+  const initMsg = posted.find((m) => m.type === 'init');
+  assert.ok(initMsg, 'bridge must reply with init on hello');
+  assert.equal(initMsg.env.bigScreen, true);
+  assert.equal(initMsg.env.platform, 'desktop');
+  assert.ok(posted.some((m) => m.type === 'pilot.bigScreen' && m.bigScreen === true));
+  assert.ok(posted.some((m) => m.type === 'pilot.sync'));
+
+  // Real hardware 0x01 ACK with flags 0xFB (IMU + ready + widgets + raw 0x06) triggers raw claim [1, 1, 1, 3]
+  input.value = new DataView(Uint8Array.of(0x01, 0x01, 0x01, 0xfb).buffer);
+  input.dispatchEvent(new Event('characteristicvaluechanged'));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(writes.some((w) => w.length === 4 && w[0] === 1 && w[1] === 1 && w[2] === 1 && w[3] === 3), '0xFB ACK must enable 0x06 raw stream');
+  const changeMsg = posted.findLast((m) => m.type === 'pads.change');
+  assert.equal(changeMsg?.seats?.[0]?.canWidgets, true);
+
+  // Real hardware 0x06 packet with milli-g (1g = 1000) -> emits pads.raw and pads.imu with ax=0, ay=0, az=1000
+  input.value = makeRawPacket(MI.KEY_BIT.up, [0, 0, 1000], [5, -10, 15], 1);
+  input.dispatchEvent(new Event('characteristicvaluechanged'));
+  const imuMsg = posted.findLast((m) => m.type === 'pads.imu');
+  assert.ok(imuMsg, 'bridge must emit pads.imu on 0x06 frame');
+  assert.equal(imuMsg.frame.az, 1000);
+  assert.equal(imuMsg.frame.buttons, MI.KEY_BIT.up);
+  assert.ok(posted.some((m) => m.type === 'pads.raw' && m.bytes[0] === 6));
+
+  // Pilot state snapshot & commands
+  emitFromGame({ type: 'pilot.state', state: 'menu', hasOptions: true, activeIndex: 0, activeName: 'Start', spots: [{ left: 10, top: 20, right: 110, bottom: 60, away: false, radius: 12, mouseOnly: false, name: 'Start' }] });
+  assert.equal(pilotSnap?.state, 'menu');
+  assert.equal(handle.getPilotSnapshot().hasOptions, true);
+  handle.pilotPress();
+  assert.ok(posted.some((m) => m.type === 'pilot.press'));
+
+  // Detach releases seat claim [1, 1, 0] cleanly without disconnecting BLE
+  handle.detach();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(writes.some((w) => w.length === 3 && w[0] === 1 && w[1] === 1 && w[2] === 0), 'detach must release seat claim');
+  assert.equal(device.gatt.connected, true);
+
+  // 3. Docked bottom key bar displays active game button usage + global menu/back hint, and lobby keeps portrait pose
+  const zoneSource = fs.readFileSync(new URL('../motion-zone.js', import.meta.url), 'utf8');
+  let consoleHtml = '';
+  const makeEl = (id) => ({
+    id, dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} },
+    querySelector: () => null, querySelectorAll: () => [],
+    set innerHTML(v) { if (id === 'motion-console-root') consoleHtml = v; },
+    get innerHTML() { return id === 'motion-console-root' ? consoleHtml : ''; },
+    remove() {}, appendChild() {}, addEventListener() {},
+  });
+  const consoleRoot = makeEl('motion-console-root');
+  const doc = {
+    documentElement: {}, body: { classList: { add() {}, remove() {} }, appendChild() {} },
+    fullscreenEnabled: false, fullscreenElement: null,
+    getElementById: (id) => (id === 'motion-console-root' ? consoleRoot : null),
+    querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: (t) => makeEl(t),
+  };
+  const win = {
+    innerWidth: 1280, innerHeight: 860, MotionInput: MI,
+    PB: { bridge: { scan: async () => {}, stopScan: async () => {}, devices: async () => ({ scanning: false, devices: [] }) } },
+    addEventListener() {}, dispatchEvent() {}, matchMedia: () => ({ matches: true }), getComputedStyle: () => ({ paddingLeft: '0' }),
+  };
+  const ctx = vm.createContext({
+    window: win, document: doc, location: { hash: '#/motion' },
+    localStorage: { getItem: () => null, setItem() {} }, navigator: {}, EventTarget, Event, DOMException,
+    performance: { now: () => 1000 }, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {}, queueMicrotask: () => {},
+    lang: 'zh', esc: (v) => String(v ?? ''), S: { server: { ble: true } }, parseRoute: () => ({ name: 'motion', game: '' }),
+    api: async () => ({ games: [] }), fetch: async () => ({ ok: false }), console,
+  });
+  vm.runInContext(zoneSource, ctx);
+  const ui = win.MotionZoneUI;
+  // Lobby stays portrait even when Bay Run (landscape game) is focused
+  ui.enterBigScreen(false);
+  assert.equal(ui.state.console.pose, 'portrait');
+  // Starting Bay Run switches to landscape pose & renders active game keys ("用道具") + menu hint in docked bottom bar
+  ui.play('race', true);
+  assert.equal(ui.state.console.pose, 'landscape');
+  assert.match(consoleHtml, /class="mc-foot mc-night" data-playing=""/);
+  assert.match(consoleHtml, /class="mc-foot-active-keys"/);
+  assert.match(consoleHtml, /用道具/);
+  assert.match(consoleHtml, /菜单/);
+  assert.doesNotMatch(consoleHtml, /\bstyle="/);
 });

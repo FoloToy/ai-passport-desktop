@@ -61,6 +61,7 @@ html[data-theme="light"] .mc-night {
 }
 
 body.motion-zone-bigscreen {
+  --mc-strip: max(44px, calc(min(calc(100vw / 1920), calc(100dvh / 1080)) * 68));
   overflow: hidden;
 }
 
@@ -558,10 +559,13 @@ html .mh[data-view="game"] .mc-backdrop-shade.mc-backdrop-shade { background-col
   width: 100%;
   height: calc(100vh - 108px);
   background: #08090b;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .motion-zone-stage.is-bigscreen {
   position: fixed;
-  inset: 0 0 var(--mc-strip-h, 48px) 0;
+  inset: 0 0 var(--mc-strip, max(44px, calc(min(calc(100vw / 1920), calc(100dvh / 1080)) * 68))) 0;
   z-index: 1305;
   height: auto;
 }
@@ -571,6 +575,9 @@ html .mh[data-view="game"] .mc-backdrop-shade.mc-backdrop-shade { background-col
   height: 100%;
   border: 0;
   background: #08090b;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* ==================== Big Screen Console (.mc) ==================== */
@@ -750,15 +757,54 @@ html .mc:not([data-view="home"], [data-view="hub"]) .mc-backdrop-shade.mc-backdr
   left: 0;
   right: 0;
   bottom: 0;
-  height: calc(var(--u) * 68);
+  height: var(--mc-strip, max(44px, calc(var(--u) * 68)));
   padding: 0 calc(var(--u) * 48);
   display: flex;
   align-items: center;
-  gap: calc(var(--u) * 44);
+  gap: calc(var(--u) * 32);
   font-size: calc(var(--u) * 29);
   z-index: 3;
 }
-.mc-foot[data-playing] { background: #08090b; color: var(--paper); }
+.mc-foot[data-playing] {
+  background: #08090b;
+  border-top: 1px solid rgb(var(--paper-rgb) / .1);
+  color: var(--paper);
+}
+.mc-foot-active-keys {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.mc-foot-active-keys .mc-game-keys {
+  margin: 0;
+  gap: calc(var(--u) * 28);
+  flex-wrap: nowrap;
+}
+.mc-foot-active-keys .mc-game-keys li {
+  font-size: max(12px, calc(var(--u) * 23));
+  gap: calc(var(--u) * 10);
+  color: var(--soft);
+}
+.mc-foot-active-keys .mc-keys {
+  width: max(22px, calc(var(--u) * 30));
+  height: max(30px, calc(var(--u) * 42));
+}
+.mc-foot-active-keys .mc-keys[data-wide] {
+  width: max(30px, calc(var(--u) * 42));
+  height: max(22px, calc(var(--u) * 30));
+}
+.mc-game-hud-hint {
+  font-size: max(12px, calc(var(--u) * 23));
+  font-weight: 600;
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40vw;
+}
 .mc-seats, .mc-hints { display: flex; align-items: center; }
 .mc-seats { gap: calc(var(--u) * 18); }
 .mc-seat-chip { display: flex; align-items: center; gap: calc(var(--u) * 5); font-size: calc(var(--u) * 24); font-weight: 600; opacity: .42; }

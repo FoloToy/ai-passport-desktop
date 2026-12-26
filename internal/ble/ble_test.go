@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"sync"
 	"testing"
@@ -250,5 +251,122 @@ func TestMultipleSimultaneousConnections(t *testing.T) {
 	call(t, b, "POST", "close", map[string]any{"conn": c1.Conn}, nil)
 	if !p1.closed || p2.closed {
 		t.Fatalf("closing pad-1 should leave pad-2 open: p1=%v p2=%v", p1.closed, p2.closed)
+	}
+}
+
+type toggleRadio struct {
+	mu          sync.Mutex
+	btOn        bool
+	enableCalls int
+	resetCalls  int
+	scanDrop    chan error
+	adverts     []Advert
+}
+
+func (r *toggleRadio) Enable() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.enableCalls++
+	if !r.btOn {
+		return errors.New("bluetooth is powered off")
+	}
+	return nil
+}
+
+func (r *toggleRadio) Reset() {
+	r.mu.Lock()
+	r.resetCalls++
+	r.mu.Unlock()
+}
+
+func (r *toggleRadio) Scan(ctx context.Context, found func(Advert)) error {
+	r.mu.Lock()
+	adverts := append([]Advert(nil), r.adverts...)
+	drop := r.scanDrop
+	r.mu.Unlock()
+	for _, a := range adverts {
+		found(a)
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-drop:
+		return err
+	}
+}
+
+func (r *toggleRadio) Connect(_ context.Context, _ string, _ func()) (Peripheral, error) {
+	return nil, ErrUnknownDevice
+}
+
+func TestBluetoothMidSessionToggleRecovery(t *testing.T) {
+	radio := &toggleRadio{
+		btOn:     true,
+		scanDrop: make(chan error, 1),
+		adverts:  []Advert{{ID: "d1", Name: "AI-PASSPORT-OTA-a1b2c3d4e5f6", RSSI: -55, Services: []string{"0000fff0-0000-1000-8000-00805f9b34fb"}}},
+	}
+	b := New(radio)
+	defer b.Close()
+
+	// 1. Initial scan succeeds and finds a device.
+	if code := call(t, b, "POST", "scan", map[string]any{"seconds": 10}, nil); code != 200 {
+		t.Fatalf("initial scan: %d", code)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	// 2. User turns Bluetooth OFF mid-session -> Scan returns an error while not cancelled.
+	radio.mu.Lock()
+	radio.btOn = false
+	radio.mu.Unlock()
+	radio.scanDrop <- errors.New("bluetooth adapter powered off")
+
+	var devs struct {
+		Scanning  bool     `json:"scanning"`
+		ScanError string   `json:"scanError"`
+		Devices   []Advert `json:"devices"`
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for devs.ScanError == "" && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+		call(t, b, "GET", "devices", nil, &devs)
+	}
+	if devs.ScanError == "" || devs.Scanning || len(devs.Devices) != 0 {
+		t.Fatalf("expected scanError & cleared devices after BT off, got %+v", devs)
+	}
+	var st map[string]any
+	call(t, b, "GET", "state", nil, &st)
+	if st["ready"] != false || st["scanError"] != "bluetooth adapter powered off" {
+		t.Fatalf("unexpected state after BT off: %+v", st)
+	}
+	radio.mu.Lock()
+	resets := radio.resetCalls
+	radio.mu.Unlock()
+	if resets != 1 {
+		t.Fatalf("expected radio.Reset() once, got %d", resets)
+	}
+
+	// 3. Attempting to scan while still OFF returns ble_unavailable.
+	var errResp struct{ Code string }
+	if code := call(t, b, "POST", "scan", map[string]any{"seconds": 10}, &errResp); code != 400 || errResp.Code != CodeUnavailable {
+		t.Fatalf("scan while BT off: %d %+v", code, errResp)
+	}
+
+	// 4. User turns Bluetooth back ON -> forced scan immediately re-enables adapter and clears scanError!
+	radio.mu.Lock()
+	radio.btOn = true
+	radio.scanDrop = make(chan error, 1)
+	radio.mu.Unlock()
+	if code := call(t, b, "POST", "scan", map[string]any{"seconds": 10, "force": true}, nil); code != 200 {
+		t.Fatalf("recovery scan after BT on: %d", code)
+	}
+	time.Sleep(30 * time.Millisecond)
+	devs = struct {
+		Scanning  bool     `json:"scanning"`
+		ScanError string   `json:"scanError"`
+		Devices   []Advert `json:"devices"`
+	}{}
+	call(t, b, "GET", "devices", nil, &devs)
+	if devs.ScanError != "" || !devs.Scanning || len(devs.Devices) != 1 {
+		t.Fatalf("expected clean recovery after BT on, got %+v", devs)
 	}
 }

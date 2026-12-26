@@ -71,6 +71,7 @@
   const MZ = {
     catalogLoaded: false,
     catalogFetching: false,
+    authoritativeCatalog: false,
     playsLoaded: false,
     games: [],
     counts: null,
@@ -80,6 +81,7 @@
     playingId: null,
     round: 0,
     stageReady: false,
+    sandboxBridge: null,
     bigScreen: false,
     stuck: false,
     seats: [makeSeat(0), makeSeat(1), makeSeat(2), makeSeat(3)],
@@ -195,9 +197,14 @@
   }
 
   function orderedGames() {
-    const list = MZ.games.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    if (!MZ.popular) return list;
-    return list.sort((a, b) => (playsOf(b.id) ?? -1) - (playsOf(a.id) ?? -1));
+    const list = MZ.games.slice();
+    if (MZ.popular) {
+      return list.sort((a, b) => (playsOf(b.id) ?? -1) - (playsOf(a.id) ?? -1) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    }
+    if (MZ.authoritativeCatalog) {
+      return list.sort((a, b) => (b.sortOrder || 0) - (a.sortOrder || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    }
+    return list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }
 
   function gameById(id) {
@@ -212,7 +219,7 @@
   function sceneOf(game) {
     const mi = MI();
     if (!mi || !game) return '';
-    return mi.stillFor(game.id) || mi.motionGameArt(game, curLocale());
+    return (!game.isPackaged && mi.stillFor(game.id)) || mi.motionGameArt(game, curLocale());
   }
 
   async function fetchMotionCatalog() {
@@ -221,10 +228,23 @@
     const mi = MI();
     try {
       const data = await api('motion-games', undefined, 12000);
-      const community = mi.normalizeCommunityGames(data);
-      MZ.games = [...mi.officialMotionGames, ...community];
+      const parsed = mi.normalizeMotionCatalog(data);
+      if (parsed.authoritative) {
+        MZ.authoritativeCatalog = true;
+        MZ.games = parsed.games;
+      } else {
+        MZ.authoritativeCatalog = false;
+        MZ.games = [...mi.officialMotionGames, ...parsed.games];
+      }
+      if (!MZ.games.some((g) => g.id === MZ.focusId)) {
+        MZ.focusId = orderedGames()[0]?.id || '';
+        if (MZ.console.stack[0]?.name === 'home') {
+          MZ.console.stack[0] = { name: 'home', on: MZ.focusId ? gameItem(MZ.focusId) : 'pads', game: MZ.focusId };
+        }
+      }
       MZ.catalogLoaded = true;
       refreshMotionViewIfActive();
+      if (MZ.bigScreen) renderConsoleOverlay();
     } catch {
       /* Offline or upstream unavailable: keep built-in officialMotionGames */
     } finally {
@@ -483,15 +503,16 @@
     else if (rej) rej(err || new DOMException('User cancelled the requestDevice() chooser.', 'NotFoundError'));
   }
 
-  async function pickerScanTick() {
+  async function pickerScanTick(force = false) {
     if (!MZ.picker.open || !bleSupported()) return;
     MZ.picker.scanning = true;
     try {
-      await window.PB.bridge.scan(25);
+      await window.PB.bridge.scan(25, force);
       MZ.picker.error = '';
     } catch (e) {
       MZ.picker.error = (e && e.message) || String(e);
       MZ.picker.scanning = false;
+      MZ.picker.devices = [];
     }
     renderBlePicker();
   }
@@ -501,6 +522,12 @@
     try {
       const r = await window.PB.bridge.devices();
       MZ.picker.scanning = !!r.scanning;
+      if (r.scanError) {
+        MZ.picker.error = r.scanError;
+        MZ.picker.devices = [];
+        renderBlePicker();
+        return;
+      }
       MZ.picker.devices = (r.devices || []).filter(isMotionPadAdvert);
       if (MZ.picker.selectedIdx >= MZ.picker.devices.length) MZ.picker.selectedIdx = Math.max(0, MZ.picker.devices.length - 1);
     } catch { /* keep last list */ }
@@ -521,9 +548,9 @@
       MZ.picker.resolve = resolve;
       MZ.picker.reject = reject;
       renderBlePicker();
-      pickerScanTick();
+      pickerScanTick(false);
       pickerPollTick();
-      MZ.picker.scanTimer = setInterval(pickerScanTick, 18000);
+      MZ.picker.scanTimer = setInterval(() => pickerScanTick(false), 4000);
       MZ.picker.pollTimer = setInterval(pickerPollTick, 800);
     });
   }
@@ -570,8 +597,24 @@
   }
 
   function frameWindow() {
+    if (MZ.sandboxBridge) return null;
     const f = document.querySelector('.motion-zone-stage iframe');
     try { return (f && f.contentWindow) || null; } catch { return null; }
+  }
+
+  function detachSandboxBridge() {
+    if (MZ.sandboxBridge) {
+      MZ.sandboxBridge.detach();
+      MZ.sandboxBridge = null;
+    }
+  }
+
+  function activePose() {
+    if (MZ.playingId === null) return 'portrait';
+    const mi = MI();
+    const g = gameById(MZ.playingId);
+    const guide = g && mi ? mi.guideFor(g.id) : null;
+    return guide ? guide.pose : 'portrait';
   }
 
   function syncZoneObject() {
@@ -590,6 +633,7 @@
         ? { device: s.device, input: s.input, output: s.output, get motionZero() { return s.motionZero; }, set motionZero(v) { s.motionZero = v; } }
         : undefined;
     }
+    MZ.sandboxBridge?.syncSeats();
   }
 
   function releasePad(seatIdx) {
@@ -859,7 +903,7 @@
         lines: [t.lcd.keep, line, intent === 'menu' && MZ.console.focusState === 'play' ? t.lcd.playOn : t.lcd.cancel],
         keys: `|${key}|`,
         label: key,
-        rotation: turnFor(MZ.console.pose),
+        rotation: turnFor(activePose()),
       });
     }
   }
@@ -892,6 +936,8 @@
     const gameMenu = playing && MZ.console.stack.length === 1 && MZ.console.focusState !== 'play';
     const label = labelOf(on, view);
     const shortTitle = (on.startsWith('game:') ? mi.guideFor(on.slice(5))?.short[loc] : t.lcd.short[on]) || label;
+    const pose = activePose();
+    MZ.console.pose = pose;
     const grip = view.name === 'grip';
     MZ.engines.painter.show({
       lines: grip
@@ -899,12 +945,16 @@
         : gameMenu
           ? [guide?.short[loc] || g?.title[loc] || '', MZ.console.gameOn, t.lcd.inGame]
           : [playing ? t.lcd.menu : t.lcd.hall, shortTitle, view.name === 'home' ? t.lcd.exit : view.name === 'menu' ? t.lcd.resume : t.lcd.back],
-      keys: grip ? t.lcd.keysGrip : (view.name === 'home' && !playing ? t.lcd.keysEnter : t.lcd.keysOk)[MZ.console.pose],
-      rotation: turnFor(MZ.console.pose),
+      keys: grip ? t.lcd.keysGrip : (view.name === 'home' && !playing ? t.lcd.keysEnter : t.lcd.keysOk)[pose],
+      rotation: turnFor(pose),
     });
   }
 
   function pauseGame() {
+    if (MZ.sandboxBridge) {
+      MZ.sandboxBridge.setPhase('pause');
+      return true;
+    }
     let paused = false;
     try { paused = frameWindow()?.MotionRuntime?.pause?.() ?? false; } catch { /* ignore */ }
     return paused;
@@ -913,6 +963,10 @@
   function resumeGame() {
     const f = document.querySelector('.motion-zone-stage iframe');
     try { f && f.focus({ preventScroll: true }); } catch { /* ignore */ }
+    if (MZ.sandboxBridge) {
+      MZ.sandboxBridge.setPhase('resume');
+      return;
+    }
     try { frameWindow()?.MotionRuntime?.resume?.(); } catch { /* ignore */ }
   }
 
@@ -936,7 +990,13 @@
     MZ.engines.sound?.unlock();
     MZ.engines.sound?.menu();
     const frame = frameWindow();
-    const options = name === 'menu' && mi && mi.gameOptions(frame) !== null && mi.padFocus(frame).state === 'play';
+    const pilot = !frame ? MZ.sandboxBridge : null;
+    const pSnap = pilot ? pilot.getPilotSnapshot() : null;
+    const options = name === 'menu' && (
+      frame
+        ? Boolean(mi && mi.gameOptions(frame) !== null && mi.padFocus(frame).state === 'play')
+        : Boolean(pSnap && pSnap.hasOptions && pSnap.state === 'play')
+    );
     MZ.console.menuPaused = pauseGame();
     if (name === 'grip') MZ.console.input = 'pad';
     MZ.console.stack = [...MZ.console.stack, { name, on: name === 'lost' ? '' : 'resume', options, seat }];
@@ -1116,10 +1176,12 @@
     }
     if (id === 'options') {
       const mi = MI();
-      const show = mi ? mi.gameOptions(frameWindow()) : null;
+      const frame = frameWindow();
+      const show = frame && mi ? mi.gameOptions(frame) : null;
       MZ.engines.sound?.ok();
       closeConsoleMenu();
-      show && show();
+      if (show) show();
+      else MZ.sandboxBridge?.pilotOptions();
       return;
     }
     if (id === 'restart') {
@@ -1166,6 +1228,13 @@
     }
     if (inGameMenuMode()) {
       const mi = MI();
+      const target = MZ.aim.list[MZ.aim.at];
+      if (target && typeof target.pilotIndex === 'number') {
+        MZ.engines.sound?.ok();
+        MZ.sandboxBridge?.pilotPress();
+        MZ.aim.scanned = 0;
+        return;
+      }
       const node = MZ.aim.node;
       if (!node || !node.isConnected) { MZ.engines.sound?.edge(); return; }
       MZ.engines.sound?.ok();
@@ -1185,9 +1254,14 @@
 
   function inspectGameFocus() {
     const mi = MI();
-    const frame = MZ.playingId !== null && MZ.stageReady && !MZ.console.veil ? frameWindow() : null;
-    if (mi) mi.dressFrame(frame, MZ.bigScreen && MZ.seats[0].connected);
-    const next = mi && frame ? mi.padFocus(frame).state : 'play';
+    const active = MZ.playingId !== null && MZ.stageReady && !MZ.console.veil;
+    const frame = active ? frameWindow() : null;
+    const dressed = MZ.bigScreen && MZ.seats[0].connected;
+    if (mi) mi.dressFrame(frame, dressed);
+    if (MZ.sandboxBridge) MZ.sandboxBridge.setPilotDressed(dressed);
+    const next = active
+      ? (frame && mi ? mi.padFocus(frame).state : (MZ.sandboxBridge ? MZ.sandboxBridge.getPilotSnapshot().state : 'play'))
+      : 'play';
     if (next !== MZ.console.focusState) {
       MZ.console.focusState = next;
       MZ.console.keysDown = true;
@@ -1195,6 +1269,7 @@
       MZ.engines.pointer?.reset();
       MZ.engines.watcher?.reset();
       MZ.aim.node = null;
+      MZ.aim.at = -1;
       syncConsolePadOwnership();
       renderConsoleOverlay();
     }
@@ -1202,6 +1277,7 @@
   }
 
   function applyPadKeyEvents(events, now, casting = false) {
+    const pose = activePose();
     for (const ev of events) {
       if (ev.type === 'down') {
         MZ.console.held = ev.key;
@@ -1213,7 +1289,7 @@
         MZ.engines.pointer?.freeze(now);
         updateHeldHintsInPlace();
       } else if (ev.type === 'prev' || ev.type === 'next') {
-        const forward = (ev.type === 'next') !== (MZ.console.pose === 'landscape');
+        const forward = (ev.type === 'next') !== (pose === 'landscape');
         if (!casting) consoleStep(forward ? 1 : -1);
       } else if (ev.type === 'ok') {
         consoleConfirm();
@@ -1245,7 +1321,7 @@
       sample.gyro[1] - (bias ? bias[1] : 0),
       sample.gyro[2] - (bias ? bias[2] : 0),
     ];
-    const move = MZ.engines.pointer.feed(sample.accel, gyro, now, MZ.console.pose);
+    const move = MZ.engines.pointer.feed(sample.accel, gyro, now, activePose());
     if (!MZ.console.settings.pointing) return;
     const a = MZ.aim;
     if (move.turned) {
@@ -1370,9 +1446,14 @@
     a.guess = quiet;
     a.node = target.node;
     a.at = a.list.indexOf(target);
-    if (target.away) target.node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    try { target.node.focus({ preventScroll: true }); } catch { /* ignore */ }
-    MZ.console.gameOn = mi ? mi.spotName(target.node) : '';
+    if (typeof target.pilotIndex === 'number') {
+      MZ.sandboxBridge?.pilotSelect(target.pilotIndex, quiet);
+      MZ.console.gameOn = target.pilotName || '';
+    } else if (target.node) {
+      if (target.away) target.node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      try { target.node.focus({ preventScroll: true }); } catch { /* ignore */ }
+      MZ.console.gameOn = mi ? mi.spotName(target.node) : '';
+    }
     if (!quiet) MZ.engines.sound?.move(a.at, false);
     paintPadLcd();
   }
@@ -1392,26 +1473,61 @@
     };
     if (inGameMenuMode()) {
       const frame = frameWindow();
-      let spots = [];
-      if (frame && MZ.console.focusState !== 'play') {
-        try { spots = mi.spotsIn(frame); } catch { /* frame changing */ }
-      }
-      const host = frame?.frameElement?.getBoundingClientRect();
-      if (host) {
-        for (const s of spots) {
-          list.push({ node: s.node, away: s.away, id: '', left: s.left + host.left, top: s.top + host.top, right: s.right + host.left, bottom: s.bottom + host.top });
+      const pilot = !frame ? MZ.sandboxBridge : null;
+      if (frame) {
+        let spots = [];
+        if (MZ.console.focusState !== 'play') {
+          try { spots = mi.spotsIn(frame); } catch { /* frame changing */ }
         }
-      }
-      a.list = list;
-      a.at = list.findIndex((t) => t.node === a.node);
-      if (a.at < 0 || a.guess) {
-        const first = list[mi.firstSpot(spots, mi.padFocus(frame).first)];
-        if (first) {
-          if (first.node !== a.node) { chooseGameSpot(first, true); a.snapUntil = now + 120; }
+        const host = frame?.frameElement?.getBoundingClientRect();
+        if (host) {
+          for (const s of spots) {
+            list.push({ node: s.node, away: s.away, id: '', left: s.left + host.left, top: s.top + host.top, right: s.right + host.left, bottom: s.bottom + host.top });
+          }
+        }
+        a.list = list;
+        a.at = list.findIndex((t) => t.node === a.node);
+        if (a.at < 0 || a.guess) {
+          const first = list[mi.firstSpot(spots, mi.padFocus(frame).first)];
+          if (first) {
+            if (first.node !== a.node) { chooseGameSpot(first, true); a.snapUntil = now + 120; }
+          } else {
+            a.node = null;
+            MZ.console.gameOn = '';
+          }
+        }
+      } else if (pilot && MZ.console.focusState !== 'play') {
+        const snap = pilot.getPilotSnapshot();
+        const host = pilot.getIframe()?.getBoundingClientRect();
+        if (host && Array.isArray(snap.spots)) {
+          snap.spots.forEach((s, idx) => {
+            list.push({
+              node: null,
+              away: Boolean(s.away),
+              id: '',
+              pilotIndex: idx,
+              pilotName: s.name || '',
+              pilotRadius: typeof s.radius === 'number' ? s.radius : 12,
+              pilotMouseOnly: Boolean(s.mouseOnly),
+              left: s.left + host.left,
+              top: s.top + host.top,
+              right: s.right + host.left,
+              bottom: s.bottom + host.top,
+            });
+          });
+        }
+        a.list = list;
+        a.at = snap.activeIndex >= 0 && snap.activeIndex < list.length ? snap.activeIndex : (list.length ? 0 : -1);
+        a.node = null;
+        if (a.at >= 0) {
+          MZ.console.gameOn = list[a.at].pilotName || snap.activeName || '';
         } else {
-          a.node = null;
           MZ.console.gameOn = '';
         }
+      } else {
+        a.list = list;
+        a.at = -1;
+        a.node = null;
       }
     } else {
       for (const node of root.querySelectorAll('[data-item]')) {
@@ -1455,9 +1571,14 @@
       const inGM = inGameMenuMode() && MZ.console.focusState !== 'play';
       if (now - a.scanned > (a.moved ? 50 : 150)) scanAimTargets(now);
       const frame = inGM ? frameWindow() : null;
-      const shift = frame?.frameElement?.getBoundingClientRect();
+      const pilot = inGM && !frame ? MZ.sandboxBridge : null;
+      const shift = frame?.frameElement?.getBoundingClientRect() || pilot?.getIframe()?.getBoundingClientRect();
       const boxNow = (target) => {
-        if (!target || !target.node.isConnected) return null;
+        if (!target) return null;
+        if (typeof target.pilotIndex === 'number') {
+          return { left: target.left, right: target.right, top: target.top, bottom: target.bottom };
+        }
+        if (!target.node || !target.node.isConnected) return null;
         const box = target.node.getBoundingClientRect();
         const inF = inGM && target.id !== 'air';
         return {
@@ -1485,6 +1606,20 @@
         } else if (hit && hit.id !== 'air' && MZ.console.stripOn) {
           MZ.console.stripOn = false;
           updateAirPillInPlace();
+        }
+        if (shift) {
+          const push = a.y < shift.top + 36 * unit ? -1 : a.y > shift.bottom - 36 * unit ? 1 : 0;
+          if (push) {
+            if (frame) {
+              for (let node = frame.document.elementFromPoint(a.x - shift.left, Math.min(shift.height - 2, Math.max(1, a.y - shift.top))); node; node = node.parentElement) {
+                const was = node.scrollTop;
+                node.scrollTop += push * dt * 0.9;
+                if (node.scrollTop !== was) break;
+              }
+            } else if (pilot) {
+              pilot.pilotScroll(a.x - shift.left, Math.min(shift.height - 2, Math.max(1, a.y - shift.top)), push * dt * 0.9);
+            }
+          }
         }
       }
       const box = MZ.console.stripOn ? null : boxNow(a.list[a.at]);
@@ -1522,11 +1657,13 @@
         const shown = inGM && box !== null && !a.drawing;
         ring.style.opacity = shown ? '1' : '0';
         if (shown) {
+          const curTarget = a.list[a.at];
           const gap = 7 * unit;
+          const radius = typeof curTarget?.pilotRadius === 'number' ? curTarget.pilotRadius : 12;
           ring.style.transform = `translate3d(${(box.left - gap).toFixed(1)}px, ${(box.top - gap).toFixed(1)}px, 0)`;
           ring.style.width = `${(box.right - box.left + gap * 2).toFixed(1)}px`;
           ring.style.height = `${(box.bottom - box.top + gap * 2).toFixed(1)}px`;
-          ring.style.borderRadius = `${(12 + gap).toFixed(1)}px`;
+          ring.style.borderRadius = `${(radius + gap).toFixed(1)}px`;
         }
       }
     };
@@ -1638,7 +1775,7 @@
     const mi = MI();
     const guide = game && !game.isCommunity ? mi.guideFor(game.id) : null;
     if (!guide) return '';
-    const src = mi.handsFor(game.id, loc);
+    const src = mi.motionGameLesson(game, loc) || mi.handsFor(game.id, loc);
     const firstText = guide.moves[0]?.text[loc] || '';
     const dots = guide.moves.map((_, idx) => `<i${idx === 0 ? ' data-on=""' : ''}></i>`).join('');
     return `<div class="mc-hands" data-guide-id="${esc(game.id)}">`
@@ -1689,12 +1826,14 @@
   function closeMotionGame() {
     if (MZ.playingId === null) return;
     stopGamePilotTimer();
+    detachSandboxBridge();
     try { frameWindow()?.PassportPad?.leaveZone?.(); } catch { /* ignore */ }
     MZ.playingId = null;
     MZ.stageReady = false;
     MZ.console.veil = false;
     MZ.console.focusState = 'play';
-    MZ.console.stack = [{ name: 'home', on: gameItem(MZ.focusId), game: MZ.focusId }];
+    MZ.console.pose = 'portrait';
+    MZ.console.stack = [{ name: 'home', on: MZ.focusId ? gameItem(MZ.focusId) : 'pads', game: MZ.focusId }];
     releasePad(0);
     renderMotionStage();
     syncConsolePadOwnership();
@@ -1763,6 +1902,7 @@
     clearInterval(MZ.console.clockTimer);
     MZ.console.clockTimer = setInterval(updateClock, 5000);
     if (goFull) requestWindowFullscreen();
+    MZ.sandboxBridge?.setBigScreen(true);
     syncConsolePadOwnership();
     renderMotionStage();
     renderConsoleOverlay();
@@ -1774,6 +1914,8 @@
     clearInterval(MZ.console.clockTimer);
     MZ.console.clockTimer = null;
     stopGamePilotTimer();
+    MZ.sandboxBridge?.setBigScreen(false);
+    MZ.sandboxBridge?.setPilotDressed(false);
     MZ.engines.painter?.stop();
     if (MZ.console.rafId) { cancelAnimationFrame(MZ.console.rafId); MZ.console.rafId = 0; }
     exitWindowFullscreen();
@@ -1863,7 +2005,7 @@
       </div>`;
     }
 
-    const heroHtml = view === 'home' && shown ? `
+    const heroHtml = view === 'home' ? (shown ? `
       <div class="mh-hero">
         <div class="mh-words" id="mh-hero-words">
           ${renderHallTitle(shown, loc, playsOf(shown.id), t)}
@@ -1886,7 +2028,17 @@
           <button type="button" class="mh-arrow is-prev" data-mz-row-slide="-1" aria-label="${esc(t.prev)}">${chevronSvg(true)}</button>
           <button type="button" class="mh-arrow is-next" data-mz-row-slide="1" aria-label="${esc(t.next)}">${chevronSvg(false)}</button>
         </div>
-      </div>` : '';
+      </div>` : `
+      <div class="mh-hero is-empty">
+        <div class="mh-words">
+          <h1>${esc(t.emptyTitle)}</h1>
+          <p class="mc-text">${esc(t.emptyText)}</p>
+          <div class="mh-cta">
+            <button type="button" class="mh-btn is-main" data-mz-action="bigscreen">${esc(t.bigScreen)}</button>
+            <button type="button" class="mh-btn" data-mz-action="pads">${esc(padLabel)}</button>
+          </div>
+        </div>
+      </div>`) : '';
 
     const gameDetailStageHtml = view === 'game' && opened ? `
       <div class="mh-game">
@@ -2052,6 +2204,7 @@
   function renderMotionStage() {
     let stage = document.getElementById('motion-game-stage');
     if (!MZ.playingId) {
+      detachSandboxBridge();
       if (stage) stage.remove();
       return;
     }
@@ -2073,12 +2226,39 @@
 
     const existingIframe = stage.querySelector('iframe');
     if (!existingIframe || existingIframe.dataset.gameKey !== wantKey) {
+      detachSandboxBridge();
       stage.innerHTML = '';
       const iframe = document.createElement('iframe');
       iframe.title = game.title[loc];
       iframe.dataset.gameKey = wantKey;
       iframe.src = mi.motionGameUrl(game, loc);
       iframe.allow = 'bluetooth; fullscreen; autoplay';
+      if (game.isPackaged && typeof mi.attachMotionSandboxBridge === 'function') {
+        const origin = (typeof S !== 'undefined' && S.server && S.server.origin) || '';
+        MZ.sandboxBridge = mi.attachMotionSandboxBridge({
+          iframe,
+          zone: window.PassportZone,
+          gameId: game.id,
+          lang: loc === 'en' ? 'en' : 'zh-CN',
+          region: origin.includes('folotoy.com') ? 'global' : 'cn',
+          bigScreen: MZ.bigScreen,
+          lessonZhUrl: game.lessonZhUrl || '',
+          lessonEnUrl: game.lessonEnUrl || '',
+          trailerUrl: game.trailerUrl || '',
+          onExit: () => closeMotionGame(),
+          onReady: () => {
+            MZ.stageReady = true;
+            clearTimeout(MZ.console.veilTimer);
+            MZ.console.veil = false;
+            if (MZ.bigScreen) renderConsoleOverlay();
+          },
+          onPilotState: () => {
+            if (MZ.bigScreen && MZ.playingId !== null && MZ.console.stack.length === 1) {
+              inspectGameFocus();
+            }
+          },
+        });
+      }
       iframe.addEventListener('load', () => {
         MZ.stageReady = true;
         try { iframe.focus(); } catch { /* ignore */ }
@@ -2147,9 +2327,10 @@
     const gameSlot = Math.max(0, games.findIndex((g) => g.id === (MZ.console.stack[0].game || MZ.focusId)));
     const game = playing ? gameById(MZ.playingId) : (games[gameSlot] || games[0]);
     const guide = game ? mi.guideFor(game.id) : null;
-    if (playing && guide && guide.pose !== MZ.console.pose) MZ.console.pose = guide.pose;
+    // The lobby/hall always uses one consistent portrait pose; only inside a running game use that game's grip pose.
+    const pose = playing ? (guide?.pose || 'portrait') : 'portrait';
+    MZ.console.pose = pose;
     const linked = MZ.seats[0].connected;
-    const pose = MZ.console.pose;
     const inPlay = playing && MZ.console.stack.length === 1;
     const gameMenu = inPlay && linked && MZ.console.focusState !== 'play';
     const choosable = !inPlay || gameMenu;
@@ -2280,10 +2461,19 @@
           + `<button type="button" tabindex="-1" class="mc-hint" data-mc-confirm=""><kbd>${esc(t.keyboard.ok)}</kbd><span>${esc(okLabel)}</span></button>`
           + `<button type="button" tabindex="-1" class="mc-hint" data-hold="" data-mc-back=""><kbd>${esc(t.keyboard.back)}</kbd><span>${esc(backLabel)}</span></button>`;
 
+    const activeGameKeysHtml = inPlay && game
+      ? (guide && guide.keys && Object.keys(guide.keys[loc] || {}).length > 0
+        ? `<div class="mc-foot-active-keys">${gameKeysHtml(guide.pose, guide.keys[loc], t.threeKeys)}</div>`
+        : (game.hint?.[loc] || game.grip?.[loc]
+          ? `<div class="mc-foot-active-keys"><span class="mc-game-hud-hint">${esc(game.hint?.[loc] || game.grip[loc])}</span></div>`
+          : ''))
+      : '';
+
     const footerHtml = `<footer class="mc-foot${inPlay ? ' mc-night' : ''}"${inPlay ? ' data-playing=""' : ''}>
       <div class="mc-seats" aria-label="${esc(t.pads)}">
         ${MZ.seats.map((s, idx) => `<span class="mc-seat-chip" data-seat="${idx + 1}"${s.connected ? ' data-linked=""' : ''}${s.lost ? ' data-lost=""' : ''}>${padGlyphSvg()}P${idx + 1}</span>`).join('')}
       </div>
+      ${activeGameKeysHtml}
       ${linked && choosable ? `<button type="button" tabindex="-1" class="mc-air" data-item="air"${MZ.console.stripOn ? ' data-on=""' : ''} aria-pressed="${MZ.console.settings.pointing}" data-mc-press="air">${airIconSvg()}<span>${esc(t.air)}</span><i>${esc(MZ.console.settings.pointing ? t.on : t.off)}</i></button>` : ''}
       <div class="mc-hints">
         ${hintsHtml}
@@ -2295,7 +2485,10 @@
       <h1${mi.titleLength(game.title[loc]) ? ` data-length="${mi.titleLength(game.title[loc])}"` : ''}>${esc(game.title[loc])}</h1>
       <p class="mc-meta">${[game.grip[loc], ...(game.tags[loc] || []), ...(count && view.name !== 'hub' ? [t.plays(count)] : [])].flatMap((x) => String(x).split(' · ')).filter(Boolean).map((x) => `<span>${esc(x.charAt(0).toUpperCase() + x.slice(1))}</span>`).join('')}</p>
       <p class="mc-text">${esc(mi.guideFor(game.id)?.pitch[loc] || game.description[loc])}</p>
-    </div>` : '';
+    </div>` : (!playing && view.name === 'home' ? `<div class="mc-title mc-empty-hall" id="mc-title-block">
+      <h1>${esc(mi.hallCopy[loc].emptyTitle)}</h1>
+      <p class="mc-text">${esc(mi.hallCopy[loc].emptyText)}</p>
+    </div>` : '');
 
     const homeHtml = !playing ? `<div class="mc-home"${MZ.console.stack.length > 1 ? ' inert=""' : ''}>
       <header class="mc-top">
@@ -2462,7 +2655,7 @@
     }
     if (ev.target.closest('[data-mz-picker-rescan]')) {
       MZ.picker.devices = [];
-      pickerScanTick();
+      pickerScanTick(true);
       return;
     }
     const closePick = ev.target.closest('[data-mz-picker-close]');
@@ -2600,6 +2793,12 @@
   document.addEventListener('fullscreenchange', () => {
     MZ.console.fullscreen = Boolean(document.fullscreenElement);
     if (MZ.bigScreen) renderConsoleOverlay();
+  });
+
+  window.addEventListener('focus', () => {
+    if (MZ.picker.open && (MZ.picker.error || !MZ.picker.scanning)) {
+      pickerScanTick(true).then(() => pickerPollTick());
+    }
   });
 
   // Keyboard control for BLE Picker and Big Screen Console

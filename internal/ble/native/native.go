@@ -60,6 +60,14 @@ func (r *Radio) Enable() error {
 	return nil
 }
 
+// Reset marks the adapter as not ready so a subsequent Enable() re-initializes it
+// after Bluetooth is toggled off and back on mid-session.
+func (r *Radio) Reset() {
+	r.mu.Lock()
+	r.ready = false
+	r.mu.Unlock()
+}
+
 func (r *Radio) Scan(ctx context.Context, found func(ble.Advert)) error {
 	done := make(chan struct{})
 	defer close(done)
@@ -70,7 +78,7 @@ func (r *Radio) Scan(ctx context.Context, found func(ble.Advert)) error {
 		case <-done:
 		}
 	}()
-	return r.adapter.Scan(func(_ *bluetooth.Adapter, res bluetooth.ScanResult) {
+	err := r.adapter.Scan(func(_ *bluetooth.Adapter, res bluetooth.ScanResult) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -84,6 +92,10 @@ func (r *Radio) Scan(ctx context.Context, found func(ble.Advert)) error {
 		}
 		found(a)
 	})
+	if err != nil && ctx.Err() == nil {
+		r.Reset()
+	}
+	return err
 }
 
 func (r *Radio) Connect(ctx context.Context, id string, gone func()) (ble.Peripheral, error) {

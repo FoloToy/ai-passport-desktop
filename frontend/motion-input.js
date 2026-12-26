@@ -554,7 +554,7 @@ export function stillFor(id) {
 }
 
 export function motionGameUrl(game, locale) {
-  if (game.isCommunity) {
+  if (game.isPackaged || game.isCommunity) {
     const raw = game.entryUrl || game.page || '';
     const lang = locale === 'en' ? 'en' : 'zh-CN';
     try {
@@ -570,11 +570,20 @@ export function motionGameUrl(game, locale) {
 }
 
 export function motionGameArt(game, locale = 'zh') {
-  if (game.isCommunity) {
+  if (game.isPackaged || game.isCommunity) {
     return locale === 'en' && game.coverEnUrl ? game.coverEnUrl : (game.coverUrl || game.art || '');
   }
   const version = game.id === 'gold-trail' ? game.updatedAt : motionGamesSource.commit.slice(0, 12);
   return `${motionGamesBase}${game.art}?v=${version}`;
+}
+
+export function motionGameLesson(game, locale = 'zh') {
+  if (game && game.isPackaged) {
+    return locale === 'en'
+      ? (game.lessonEnUrl || game.lessonZhUrl || '')
+      : (game.lessonZhUrl || game.lessonEnUrl || '');
+  }
+  return game && Object.hasOwn(gameGuides, game.id) ? handsFor(game.id, locale) : '';
 }
 
 export function titleLength(title) {
@@ -642,14 +651,17 @@ function pickLocalizedTags(value, fallbackZh, fallbackEn) {
   return { zh: zh.length ? zh : ['社区体感'], en: en.length ? en : ['Community'] };
 }
 
-export function normalizeCommunityGames(payload) {
+export function normalizeMotionCatalog(payload) {
+  const authoritative = Boolean(
+    payload && typeof payload === 'object' && !Array.isArray(payload) && payload.authoritative === true,
+  );
   const rawList = Array.isArray(payload)
     ? payload
     : payload && typeof payload === 'object'
       ? (payload.games ?? payload.items)
       : null;
-  if (!Array.isArray(rawList)) return [];
-  const seen = new Set(builtInIds);
+  if (!Array.isArray(rawList)) return { authoritative, games: [] };
+  const seen = new Set(authoritative ? [] : builtInIds);
   const result = [];
   for (const item of rawList) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
@@ -659,18 +671,24 @@ export function normalizeCommunityGames(payload) {
     if (!id || !entryUrl || seen.has(id)) continue;
     seen.add(id);
 
+    const isOfficial = item.isOfficial === true;
+    const sortOrderRaw = Number(item.sortOrder);
     const coverUrl = typeof item.coverUrl === 'string' ? item.coverUrl.trim() : '';
     const coverEnUrl = typeof item.coverEnUrl === 'string' ? item.coverEnUrl.trim() : '';
     const lessonZhUrl = typeof item.lessonZhUrl === 'string' ? item.lessonZhUrl.trim() : '';
     const lessonEnUrl = typeof item.lessonEnUrl === 'string' ? item.lessonEnUrl.trim() : '';
+    const trailerUrl = typeof item.trailerUrl === 'string' ? item.trailerUrl.trim() : '';
     const rawGrip = item.grip ?? (item.pads && typeof item.pads === 'object' ? item.pads.grip : undefined);
-    const grip = typeof rawGrip === 'string' && gripLabels[rawGrip]
-      ? gripLabels[rawGrip]
-      : pickLocalizedText(rawGrip, item.gripZh, item.gripEn, gripLabels.custom.zh);
+    const hint = pickLocalizedText(item.hint, item.hintZh, item.hintEn, '');
+    const grip = (hint.zh || hint.en) && isOfficial
+      ? hint
+      : typeof rawGrip === 'string' && gripLabels[rawGrip]
+        ? gripLabels[rawGrip]
+        : pickLocalizedText(rawGrip, item.gripZh, item.gripEn, gripLabels.custom.zh);
     const pad = pickLocalizedText(item.pad, item.padZh, item.padEn, 'Motion 版 · 支持手柄及键盘/触屏');
     if (!item.pad && !item.padZh && !item.padEn) {
-      pad.zh = 'Motion 版 · 支持手柄及键盘/触屏';
-      pad.en = 'Motion edition · Pad, keyboard & touch';
+      pad.zh = isOfficial ? 'Motion 版 · 默认固件「体感手柄」' : 'Motion 版 · 支持手柄及键盘/触屏';
+      pad.en = isOfficial ? 'Motion edition · Motion Pad in the default firmware' : 'Motion edition · Pad, keyboard & touch';
     }
     const devObj = item.developer && typeof item.developer === 'object' ? item.developer : null;
     const devName = (devObj && typeof devObj.name === 'string' && devObj.name.trim())
@@ -690,19 +708,28 @@ export function normalizeCommunityGames(payload) {
       art: coverUrl,
       title: pickLocalizedText(item.title, item.titleZh, item.titleEn, id),
       description: pickLocalizedText(item.description, item.descriptionZh, item.descriptionEn, ''),
+      hint: (hint.zh || hint.en) ? hint : undefined,
       tags: pickLocalizedTags(item.tags, item.tagsZh, item.tagsEn),
       grip,
       pad,
-      isCommunity: true,
+      isPackaged: true,
+      isOfficial,
+      isCommunity: !isOfficial,
+      sortOrder: Number.isFinite(sortOrderRaw) ? sortOrderRaw : 0,
       entryUrl,
       coverUrl,
       coverEnUrl: coverEnUrl || undefined,
       lessonZhUrl: lessonZhUrl || undefined,
       lessonEnUrl: lessonEnUrl || undefined,
+      trailerUrl: trailerUrl || undefined,
       playCount: Number.isSafeInteger(playCountRaw) && playCountRaw >= 0 ? playCountRaw : undefined,
     });
   }
-  return result;
+  return { authoritative, games: result };
+}
+
+export function normalizeCommunityGames(payload) {
+  return normalizeMotionCatalog(payload).games;
 }
 
 export const hallCopy = {
@@ -764,6 +791,8 @@ export const hallCopy = {
     seatReconnecting: '断开了，正在自动重连…',
     seatLostPick: '没有自动连回来，点此重新连接',
     seatConnectPad: '连接手柄',
+    emptyTitle: '暂无已上架体感游戏',
+    emptyText: '体感游戏专区已独立就绪，你可以先连接手柄、进入大屏模式，或稍后刷新。',
   },
   en: {
     brand: 'Motion Games',
@@ -823,6 +852,8 @@ export const hallCopy = {
     seatReconnecting: 'Disconnected. Reconnecting…',
     seatLostPick: 'Didn’t come back. Click to reconnect',
     seatConnectPad: 'Connect pad',
+    emptyTitle: 'No motion games published yet',
+    emptyText: 'Motion Zone works independently — connect your controllers or enter Big Screen mode anytime.',
   },
 };
 
@@ -1633,4 +1664,605 @@ export function pressSpot(node) {
   } else {
     node.click();
   }
+}
+
+/* ==================== 7. PassportGame v2 Sandbox & Pilot Bridge ==================== */
+
+const BRIDGE_SLOTS = [0, 1, 2, 3];
+const BRIDGE_KEEPALIVE_MS = 2500;
+const BRIDGE_MAX_STORE_BYTES = 64 * 1024;
+
+function parseBridgeSlot(raw) {
+  const num = Number(raw);
+  return num === 1 || num === 2 || num === 3 ? num : 0;
+}
+
+function bridgeStoreKey(gameId) {
+  return `motion-store:${gameId}`;
+}
+
+function loadBridgeStore(gameId) {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(bridgeStoreKey(gameId)) : null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string') out[k] = v;
+      else if (v !== undefined && v !== null) out[k] = String(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveBridgeStore(gameId, data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  try {
+    const serialized = JSON.stringify(data);
+    const byteLen = utf8Encoder.encode(serialized).length;
+    if (byteLen > BRIDGE_MAX_STORE_BYTES) return false;
+    if (typeof localStorage !== 'undefined') localStorage.setItem(bridgeStoreKey(gameId), serialized);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseBridgeBias(raw) {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length >= 3 && typeof parsed[0] === 'number' && typeof parsed[1] === 'number' && typeof parsed[2] === 'number') {
+      return [parsed[0], parsed[1], parsed[2]];
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function readBridgeChannel(zone, slot) {
+  const candidate = slot === 0 ? zone.channels : (zone.seats && zone.seats[slot]);
+  if (!candidate || !candidate.device || !candidate.device.gatt || !candidate.device.gatt.connected) return null;
+  return candidate;
+}
+
+function getBridgeTheme() {
+  if (typeof document === 'undefined') return 'dark';
+  return document.documentElement?.getAttribute?.('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+/**
+ * Attaches the PassportGame v2 (`__pm: 1` postMessage) host bridge + Sandbox Pilot
+ * to a packaged game iframe. Exact parity with website `motion-sandbox-bridge.ts` (v2.2.2).
+ */
+export function attachMotionSandboxBridge(options) {
+  const {
+    iframe,
+    zone,
+    gameId,
+    region = 'cn',
+    lessonZhUrl = '',
+    lessonEnUrl = '',
+    trailerUrl = '',
+    onExit = () => {},
+    onReady,
+    onRecordPlay,
+    onPilotState,
+    hostWindow = typeof window !== 'undefined' ? window : null,
+  } = options;
+
+  let detached = false;
+  let handshaken = false;
+  let currentLang = options.lang === 'en' ? 'en' : 'zh-CN';
+  let currentTheme = getBridgeTheme();
+  let currentEnvPhase = 'active';
+  let currentBigScreen = Boolean(options.bigScreen);
+  let currentPilotDressed = false;
+  let latestPilot = { state: 'play', hasOptions: false, activeIndex: -1, activeName: '', spots: [] };
+  let keepaliveTimer = null;
+  let lastSeatsSignature = '';
+  const bindings = new Map();
+
+  function post(type, payload = {}) {
+    if (detached && type !== 'lifecycle') return;
+    try {
+      iframe.contentWindow?.postMessage({ __pm: 1, dir: 'h2g', type, ...payload }, '*');
+    } catch { /* iframe navigating or closing */ }
+  }
+
+  function replyRpc(reqId, ok, data, error) {
+    if (reqId === undefined || reqId === null) return;
+    const msg = { id: reqId, reqId, ok };
+    if (data !== undefined) {
+      msg.data = data;
+      msg.result = data;
+    }
+    if (error !== undefined) msg.error = error;
+    post('rpc.result', msg);
+  }
+
+  function seatReady(binding) {
+    if (!binding) return false;
+    if (!binding.acked) return true;
+    return !(binding.flags & 4) && (!(binding.flags & 1) || Boolean(binding.flags & 2));
+  }
+
+  function buildSeatsSnapshot() {
+    const list = [];
+    for (const slot of BRIDGE_SLOTS) {
+      const channel = readBridgeChannel(zone, slot);
+      if (!channel) continue;
+      const binding = bindings.get(slot);
+      list.push({
+        slot,
+        connected: true,
+        ready: seatReady(binding),
+        name: channel.device.name || `AI Passport P${slot + 1}`,
+        canWidgets: Boolean(binding && (binding.flags & 64)),
+      });
+    }
+    return list;
+  }
+
+  function emitSeatsIfChanged(force = false) {
+    if (!handshaken || detached) return;
+    const seats = buildSeatsSnapshot();
+    const sig = JSON.stringify(seats);
+    if (!force && sig === lastSeatsSignature) return;
+    lastSeatsSignature = sig;
+    post('pads.change', { seats });
+  }
+
+  function enqueueWrite(binding, bytes, isDisplay) {
+    const run = async () => {
+      if (detached && !(bytes[0] === 1 && bytes[1] === 1 && bytes[2] === 0)) return false;
+      if (!binding.channel.device.gatt.connected) return false;
+      const payload = Uint8Array.from(bytes);
+      try {
+        await binding.channel.output.writeValueWithResponse(payload);
+        return true;
+      } catch {
+        if (isDisplay) return false;
+        await new Promise((r) => setTimeout(r, 150));
+        if (!binding.channel.device.gatt.connected) return false;
+        try {
+          await binding.channel.output.writeValueWithResponse(payload);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    };
+    const next = binding.writeQueue.then(run, run);
+    binding.writeQueue = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  function sendClaim(binding) {
+    if (detached || binding.recalibrating || binding.customClaim || !binding.channel.device.gatt.connected) return;
+    if (binding.rawSupported) {
+      binding.rawRequested = true;
+      void enqueueWrite(binding, [1, 1, binding.wireSlot, 3], false);
+    } else {
+      void enqueueWrite(binding, [1, 1, binding.wireSlot], false);
+    }
+  }
+
+  function readBias(binding) {
+    const raw = binding.channel.motionZero;
+    if (raw !== binding.cachedZeroRaw) {
+      binding.cachedZeroRaw = raw;
+      binding.cachedZero = parseBridgeBias(raw);
+    }
+    return binding.cachedZero;
+  }
+
+  function detachSlot(slot, releaseClaim) {
+    const binding = bindings.get(slot);
+    if (!binding) return;
+    bindings.delete(slot);
+    binding.valuesNext = null;
+    binding.channel.input.removeEventListener('characteristicvaluechanged', binding.onPacket);
+    binding.channel.device.removeEventListener('gattserverdisconnected', binding.onDisconnected);
+    if (releaseClaim && binding.channel.device.gatt.connected) {
+      void enqueueWrite(binding, [1, 1, 0], false);
+    }
+  }
+
+  function attachSlot(slot, channel) {
+    const existing = bindings.get(slot);
+    if (existing && existing.channel === channel) return;
+    if (existing) detachSlot(slot, false);
+
+    const wireSlot = (slot % 2) + 1;
+    const binding = {
+      slot,
+      wireSlot,
+      channel,
+      flags: 0,
+      acked: false,
+      rawSupported: false,
+      rawRequested: false,
+      customClaim: false,
+      recalibrating: false,
+      displayRev: 0,
+      layoutRev: 0,
+      writeQueue: Promise.resolve(),
+      valuesBusy: false,
+      valuesNext: null,
+      cachedZeroRaw: channel.motionZero,
+      cachedZero: parseBridgeBias(channel.motionZero),
+      stillness: new Stillness(),
+      onPacket: () => {},
+      onDisconnected: () => {},
+    };
+
+    binding.onPacket = (event) => {
+      if (detached || bindings.get(slot) !== binding) return;
+      const v = event && event.target && event.target.value;
+      if (!v || v.byteLength === 0) return;
+
+      // Forward raw BLE notification bytes for games using PassportGame.pads.onRaw
+      const rawBytes = Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+      post('pads.raw', { event: { slot, bytes: rawBytes }, slot, bytes: rawBytes });
+
+      const packetType = v.getUint8(0);
+
+      // 0x01: Handshake / keepalive ACK -> [0x01, 0x01, wireSlot, flags] (e.g. flags=0xFB)
+      if (packetType === 1 && v.byteLength === 4 && v.getUint8(1) === 1 && v.getUint8(2) === wireSlot) {
+        const flags = v.getUint8(3);
+        const prevFlags = binding.flags;
+        const wasAcked = binding.acked;
+        binding.flags = flags;
+        binding.acked = true;
+        if ((flags & 0x81) === 0x81 && !(flags & 0x04)) {
+          binding.rawSupported = true;
+          if (!binding.rawRequested && !binding.recalibrating && !binding.customClaim) {
+            binding.rawRequested = true;
+            void enqueueWrite(binding, [1, 1, wireSlot, 3], false);
+          }
+        }
+        if (!wasAcked || prevFlags !== flags) emitSeatsIfChanged();
+        return;
+      }
+
+      // 0x06: 6-axis raw IMU (15-byte standard or 20-byte high-rate; accel in milli-g 1g=1000)
+      if (packetType === 6 && (v.byteLength === 15 || v.byteLength === 20)) {
+        let bias = readBias(binding);
+        if (!bias && binding.stillness) {
+          const learned = learnZero(binding.channel, binding.stillness, v, performance.now());
+          if (learned) {
+            binding.cachedZeroRaw = binding.channel.motionZero;
+            binding.cachedZero = learned;
+            bias = learned;
+          }
+        }
+        const ax = v.getInt16(1, true);
+        const ay = v.getInt16(3, true);
+        const az = v.getInt16(5, true);
+        const gx = v.getInt16(7, true) - (bias ? bias[0] : 0);
+        const gy = v.getInt16(9, true) - (bias ? bias[1] : 0);
+        const gz = v.getInt16(11, true) - (bias ? bias[2] : 0);
+        const buttons = v.getUint8(13) & 7;
+        post('pads.imu', {
+          frame: {
+            slot,
+            t: performance.now(),
+            ax,
+            ay,
+            az,
+            gx,
+            gy,
+            gz,
+            buttons,
+            calibrated: bias !== null,
+          },
+        });
+        return;
+      }
+
+      // 0x03: Physical button press -> [0x03, key]
+      if (packetType === 3 && v.byteLength === 2) {
+        const key = v.getUint8(1);
+        if (key <= 2) {
+          const ev = { slot, key, pressed: true };
+          post('pads.key', { ev, event: ev, slot, key, pressed: true });
+        }
+      }
+    };
+
+    binding.onDisconnected = () => {
+      if (detached || bindings.get(slot) !== binding) return;
+      detachSlot(slot, false);
+      const ev = { slot };
+      post('pads.disconnect', { ev, event: ev, slot });
+      emitSeatsIfChanged(true);
+    };
+
+    bindings.set(slot, binding);
+    channel.input.addEventListener('characteristicvaluechanged', binding.onPacket);
+    channel.device.addEventListener('gattserverdisconnected', binding.onDisconnected);
+    sendClaim(binding);
+  }
+
+  function ensureKeepalive() {
+    if (keepaliveTimer !== null || detached) return;
+    keepaliveTimer = setInterval(() => {
+      if (detached) return;
+      for (const binding of bindings.values()) sendClaim(binding);
+    }, BRIDGE_KEEPALIVE_MS);
+  }
+
+  function syncSeatsInternal(forceEmit = false) {
+    if (detached || !handshaken) return;
+    for (const slot of BRIDGE_SLOTS) {
+      const channel = readBridgeChannel(zone, slot);
+      const existing = bindings.get(slot);
+      if (channel) {
+        if (!existing || existing.channel !== channel) attachSlot(slot, channel);
+      } else if (existing) {
+        detachSlot(slot, false);
+      }
+    }
+    emitSeatsIfChanged(forceEmit);
+  }
+
+  async function handlePadRequest(msg) {
+    const reqId = msg.reqId ?? msg.id;
+    const args = msg.args && typeof msg.args === 'object' ? msg.args : null;
+    const opts = msg.opts && typeof msg.opts === 'object' ? msg.opts : null;
+    const slot = parseBridgeSlot(msg.slot ?? args?.slot ?? opts?.slot);
+    try {
+      const ok = slot === 0
+        ? Boolean(await zone.connect?.())
+        : Boolean(await zone.connectSeat?.(slot));
+      if (detached) return;
+      syncSeatsInternal(true);
+      const seat = buildSeatsSnapshot().find((e) => e.slot === slot) || null;
+      if (ok && seat) replyRpc(reqId, true, seat);
+      else replyRpc(reqId, false, undefined, (slot === 0 ? zone.lastError : zone.seatError?.(slot)) || 'Controller connection cancelled');
+    } catch (err) {
+      if (!detached) replyRpc(reqId, false, undefined, err instanceof Error ? err.message : 'Controller connection failed');
+    }
+  }
+
+  async function handlePadRecalibrate(msg) {
+    const reqId = msg.reqId ?? msg.id;
+    const args = msg.args && typeof msg.args === 'object' ? msg.args : null;
+    const slot = parseBridgeSlot(msg.slot ?? args?.slot);
+    const channel = readBridgeChannel(zone, slot);
+    const binding = bindings.get(slot);
+    if (!channel || !binding) {
+      replyRpc(reqId, false, false, 'Controller seat not available for recalibration');
+      return;
+    }
+    binding.channel.motionZero = '';
+    binding.cachedZeroRaw = '';
+    binding.cachedZero = null;
+    binding.stillness = new Stillness();
+    replyRpc(reqId, true, true);
+  }
+
+  function handleDisplayLines(msg) {
+    const slot = parseBridgeSlot(msg.slot);
+    const binding = bindings.get(slot);
+    if (!binding || binding.recalibrating || !binding.channel.device.gatt.connected) return;
+    const rawLines = Array.isArray(msg.lines) ? msg.lines : [];
+    const rev = (++binding.displayRev) & 0xff;
+    for (let i = 0; i < 3; i++) {
+      void enqueueWrite(binding, [0x10 + i, rev, ...fitBytes(rawLines[i] ?? '', 18)], true);
+    }
+  }
+
+  function handleWidgets(msg) {
+    const slot = parseBridgeSlot(msg.slot);
+    const binding = bindings.get(slot);
+    if (!binding || binding.recalibrating || !binding.channel.device.gatt.connected) return;
+    const rawWidgets = Array.isArray(msg.widgets) ? msg.widgets.slice(0, 6) : [];
+    const rotation = (Number(msg.rotation) || 0) & 3;
+    const rev = (++binding.layoutRev) & 0xff;
+    for (let i = 0; i < rawWidgets.length; i++) {
+      const w = rawWidgets[i] || {};
+      const type = (Number(w.type) || 0) & 0xff;
+      const src = (Number(w.src) || 0) & 0xff;
+      const range = Math.max(0, Math.min(255, Math.round(Number(w.range) || 0)));
+      const labelBytes = fitBytes(w.label ?? '', 14);
+      void enqueueWrite(binding, [0x20, rev, i, type, src, range, ...labelBytes], true);
+    }
+    void enqueueWrite(binding, [0x21, rev, rawWidgets.length, rotation], true);
+  }
+
+  function pumpWidgetValues(binding) {
+    if (detached || bindings.get(binding.slot) !== binding) {
+      binding.valuesBusy = false;
+      binding.valuesNext = null;
+      return;
+    }
+    const next = binding.valuesNext;
+    binding.valuesNext = null;
+    if (!next) {
+      binding.valuesBusy = false;
+      return;
+    }
+    const bytes = [0x22];
+    for (const val of next) bytes.push(val & 0xff, (val >> 8) & 0xff);
+    void enqueueWrite(binding, bytes, true).then(() => pumpWidgetValues(binding));
+  }
+
+  function handleWidgetValues(msg) {
+    const slot = parseBridgeSlot(msg.slot);
+    const binding = bindings.get(slot);
+    if (!binding || binding.recalibrating || !binding.channel.device.gatt.connected) return;
+    const rawValues = Array.isArray(msg.values) ? msg.values.slice(0, 8) : [];
+    binding.valuesNext = rawValues.map((value) => Math.max(-32768, Math.min(32767, Math.round(Number(value) || 0))));
+    if (!binding.valuesBusy) {
+      binding.valuesBusy = true;
+      pumpWidgetValues(binding);
+    }
+  }
+
+  function handleSendRaw(msg) {
+    const slot = parseBridgeSlot(msg.slot);
+    const binding = bindings.get(slot);
+    if (!binding || binding.recalibrating || !binding.channel.device.gatt.connected) return;
+    if (!Array.isArray(msg.bytes) || msg.bytes.length === 0 || msg.bytes.length > 64) return;
+    const bytes = msg.bytes.map((b) => Math.max(0, Math.min(255, Math.round(Number(b) || 0))) & 0xff);
+    if (bytes.length >= 3 && bytes[0] === 1 && bytes[1] === 1 && bytes[2] !== 0) {
+      binding.customClaim = true;
+    }
+    const isDisplay = bytes[0] >= 0x10 && bytes[0] <= 0x22;
+    void enqueueWrite(binding, bytes, isDisplay);
+  }
+
+  function onMessage(event) {
+    if (detached) return;
+    const frameWindow = iframe.contentWindow;
+    if (!frameWindow || event.source !== frameWindow) return;
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object' || msg.__pm !== 1 || msg.dir !== 'g2h') return;
+
+    switch (msg.type) {
+      case 'hello': {
+        handshaken = true;
+        for (const slot of BRIDGE_SLOTS) {
+          const channel = readBridgeChannel(zone, slot);
+          if (channel) attachSlot(slot, channel);
+        }
+        ensureKeepalive();
+        const seats = buildSeatsSnapshot();
+        lastSeatsSignature = JSON.stringify(seats);
+        currentTheme = getBridgeTheme();
+        post('init', {
+          env: {
+            runtimeVersion: '2.0',
+            platform: 'desktop',
+            region,
+            gameId,
+            phase: currentEnvPhase,
+            theme: currentTheme,
+            lang: currentLang,
+            bigScreen: currentBigScreen,
+            lessonZhUrl,
+            lessonEnUrl,
+            trailerUrl,
+            safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
+          },
+          seats,
+          store: loadBridgeStore(gameId),
+        });
+        post('pilot.bigScreen', { bigScreen: currentBigScreen });
+        if (currentPilotDressed) post('pilot.dress', { on: true });
+        if (currentBigScreen) post('pilot.sync', {});
+        break;
+      }
+      case 'pilot.state': {
+        const st = msg.state === 'menu' || msg.state === 'cast' ? msg.state : 'play';
+        const rawSpots = Array.isArray(msg.spots) ? msg.spots : [];
+        latestPilot = {
+          state: st,
+          hasOptions: Boolean(msg.hasOptions),
+          activeIndex: typeof msg.activeIndex === 'number' ? msg.activeIndex : -1,
+          activeName: typeof msg.activeName === 'string' ? msg.activeName : '',
+          spots: rawSpots,
+        };
+        onPilotState?.(latestPilot);
+        break;
+      }
+      case 'ready':
+        onReady?.();
+        break;
+      case 'exit':
+        onExit();
+        break;
+      case 'recordPlay':
+        onRecordPlay?.();
+        break;
+      case 'store.save': {
+        const ok = saveBridgeStore(gameId, msg.data);
+        replyRpc(msg.reqId ?? msg.id, ok, ok ? true : undefined, ok ? undefined : 'Store payload exceeds 64 KiB or could not be saved');
+        break;
+      }
+      case 'rpc': {
+        const method = typeof msg.method === 'string' ? msg.method : '';
+        if (method === 'pads.request') void handlePadRequest(msg);
+        else if (method === 'pads.recalibrate') void handlePadRecalibrate(msg);
+        else replyRpc(msg.id ?? msg.reqId, false, undefined, `Unknown RPC method: ${method}`);
+        break;
+      }
+      case 'pads.request':
+        void handlePadRequest(msg);
+        break;
+      case 'pads.recalibrate':
+        void handlePadRecalibrate(msg);
+        break;
+      case 'pads.displayLines':
+        handleDisplayLines(msg);
+        break;
+      case 'pads.widgets':
+        handleWidgets(msg);
+        break;
+      case 'pads.widgetValues':
+        handleWidgetValues(msg);
+        break;
+      case 'pads.sendRaw':
+        handleSendRaw(msg);
+        break;
+      default:
+        break;
+    }
+  }
+
+  hostWindow?.addEventListener?.('message', onMessage);
+
+  return {
+    detach() {
+      if (detached) return;
+      detached = true;
+      currentEnvPhase = 'exited';
+      post('lifecycle', { phase: 'exit' });
+      if (keepaliveTimer !== null) {
+        clearInterval(keepaliveTimer);
+        keepaliveTimer = null;
+      }
+      hostWindow?.removeEventListener?.('message', onMessage);
+      for (const slot of [...bindings.keys()]) detachSlot(slot, true);
+      bindings.clear();
+    },
+    syncSeats() { syncSeatsInternal(false); },
+    setLang(nextLang) {
+      const normalized = nextLang === 'en' ? 'en' : 'zh-CN';
+      if (normalized === currentLang) return;
+      currentLang = normalized;
+      if (handshaken && !detached) post('lang', { lang: normalized });
+    },
+    setPhase(phase) {
+      if (detached) return;
+      currentEnvPhase = phase === 'pause' ? 'paused' : phase === 'exit' ? 'exited' : 'active';
+      if (handshaken) post('lifecycle', { phase });
+    },
+    setBigScreen(on) {
+      if (detached) return;
+      currentBigScreen = Boolean(on);
+      if (handshaken) {
+        post('bigScreen', { bigScreen: currentBigScreen });
+        post('pilot.bigScreen', { bigScreen: currentBigScreen });
+        if (currentBigScreen) post('pilot.sync', {});
+      }
+    },
+    setPilotDressed(on) {
+      if (detached) return;
+      currentPilotDressed = Boolean(on);
+      if (handshaken) post('pilot.dress', { on: currentPilotDressed });
+    },
+    pilotSync() { if (!detached && handshaken) post('pilot.sync', {}); },
+    pilotSelect(index, quiet = false) { if (!detached && handshaken) post('pilot.select', { index, quiet }); },
+    pilotPress() { if (!detached && handshaken) post('pilot.press', {}); },
+    pilotBlur() { if (!detached && handshaken) post('pilot.blur', {}); },
+    pilotOptions() { if (!detached && handshaken) post('pilot.options', {}); },
+    pilotScroll(x, y, dy) { if (!detached && handshaken) post('pilot.scroll', { x, y, dy }); },
+    getPilotSnapshot() { return latestPilot; },
+    getIframe() { return iframe; },
+  };
 }
