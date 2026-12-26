@@ -35,6 +35,7 @@ const (
 	// Existing download directories and explicit selections from older clients.
 	VariantMotionCN   Variant = "ai-passport-motion-cn"
 	VariantMotionIntl Variant = "ai-passport-motion-intl"
+	VariantXiaozhi    Variant = "xiaozhi-passport"
 	VariantTrae       Variant = "trae-default"
 	VariantJD         Variant = "jd-default"
 	VariantWatcha     Variant = "watcha-default"
@@ -45,6 +46,7 @@ var AllVariants = []Variant{
 	VariantStandardCN,
 	VariantStandardIntl,
 	VariantMotion,
+	VariantXiaozhi,
 	VariantTrae,
 	VariantJD,
 	VariantWatcha,
@@ -53,6 +55,38 @@ var AllVariants = []Variant{
 // IsMotion reports whether the variant is a Motion Edition (P-20) firmware.
 func (v Variant) IsMotion() bool {
 	return v == VariantMotion || v == VariantMotionCN || v == VariantMotionIntl
+}
+
+// CardIDOffset returns the identity partition flash offset for v.
+func (v Variant) CardIDOffset() int {
+	if v == VariantXiaozhi {
+		return XiaozhiCardIDOffset
+	}
+	return CardIDOffset
+}
+
+// ClearsInstallJournal reports whether v uses a resident wireless installer at 0x6C0000
+// whose boot hook inspects 0x6B8000 (INSTALL_JOURNAL) and 0x6BA000 (PASSPORT_REQUEST_ADDR).
+func (v Variant) ClearsInstallJournal() bool {
+	return v == VariantStandardCN || v == VariantStandardIntl || v.IsMotion() || v == VariantXiaozhi
+}
+
+// BootMarkerCleanupSegments returns erased 4 KiB sectors clearing INSTALL_JOURNAL (0x6B8000)
+// and PASSPORT_REQUEST_ADDR (0x6BA000) so stale interrupted-install flags never trap a device
+// inside the wireless installer after USB restore or play flashing.
+func BootMarkerCleanupSegments() []esp.Segment {
+	return []esp.Segment{
+		{Offset: InstallJournalOffset, Data: bytes.Repeat([]byte{0xFF}, BootMarkerSize)},
+		{Offset: PassportRequestOffset, Data: bytes.Repeat([]byte{0xFF}, BootMarkerSize)},
+	}
+}
+
+// CleanupSegments returns the boot-marker cleanup segments required for v.
+func CleanupSegments(v Variant) []esp.Segment {
+	if !v.ClearsInstallJournal() {
+		return nil
+	}
+	return BootMarkerCleanupSegments()
 }
 
 // Valid reports whether v is one of the known variants.
@@ -69,9 +103,16 @@ func (v Variant) Valid() bool {
 }
 
 const (
-	partTableOffset  = 0x8000
-	factoryAppOffset = 0x10000
-	imgavaOffset     = 0x3FA000
+	partTableOffset      = 0x8000
+	factoryAppOffset     = 0x10000
+	xiaozhiFactorySize   = 0x2CE000
+	xiaozhiPetartOffset  = 0x2DE000
+	xiaozhiPetartSize    = 0x0DD000
+	xiaozhiCompOffset    = 0x3BB000
+	xiaozhiCompSize      = 0x192000
+	xiaozhiImgavaOffset  = 0x54D000
+	xiaozhiImgavaSize    = 0x020000
+	imgavaOffset         = 0x3FA000
 	petartOffset     = 0x500000
 	petartSize       = 0x100000
 	netcfgOffset     = 0x6BC000
@@ -108,6 +149,8 @@ func NormalizeProduct(v string) string {
 		return "unknown"
 	case t == "ai-passport-motion" || t == "motion-passport":
 		return "motion"
+	case t == "xiaozhi-passport" || t == "xiaozhi":
+		return "xiaozhi"
 	case t == "jd-passport":
 		return "jd"
 	case t == "watcha-passport" || t == "watcha":
@@ -146,6 +189,11 @@ func ReadProductValue(raw []byte) string {
 	}
 	o, _ := src.(map[string]any)
 	s := func(k string) string { v, _ := o[k].(string); return strings.TrimSpace(v) }
+	for _, k := range []string{"product_key", "productKey"} {
+		if v := s(k); v != "" && NormalizeProduct(v) == "xiaozhi" {
+			return v
+		}
+	}
 	for _, k := range []string{"landing_kind", "landingKind", "product_key", "productKey"} {
 		if v := s(k); v != "" {
 			return v
@@ -247,6 +295,8 @@ func ResolveVariant(product string, isIntl bool) Variant {
 		return VariantWatcha
 	case "motion":
 		return VariantMotion
+	case "xiaozhi":
+		return VariantXiaozhi
 	default:
 		if isIntl {
 			return VariantStandardIntl
@@ -279,6 +329,14 @@ func Addresses(variant Variant) map[string]int {
 		m["trae_card.bin"] = factoryAppOffset
 		m["imgava.bin"] = imgavaOffset
 		m["petart.bin"] = petartOffset
+		return m
+	}
+	if variant == VariantXiaozhi {
+		m["trae_card.bin"] = factoryAppOffset
+		m["petart.bin"] = xiaozhiPetartOffset
+		m["companion.bin"] = xiaozhiCompOffset
+		m["imgava.bin"] = xiaozhiImgavaOffset
+		m["mobile-recovery.bin"] = installerOffset
 		return m
 	}
 	if variant.IsMotion() {
@@ -614,7 +672,7 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 	if variant == VariantTrae {
 		appOffsets = append(appOffsets, traeRecOffset)
 	}
-	if variant.IsMotion() || variant == VariantStandardCN || variant == VariantStandardIntl {
+	if variant.IsMotion() || variant == VariantStandardCN || variant == VariantStandardIntl || variant == VariantXiaozhi {
 		appOffsets = append(appOffsets, installerOffset)
 	}
 	for _, at := range appOffsets {
@@ -639,34 +697,21 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 		}
 		return nil
 	}
-	if err := need("factory", factoryAppOffset, 3145728); err != nil {
-		return err
-	}
 
-	if variant == VariantJD {
-		if err := need("cardid", CardIDOffset, CardIDSize); err != nil {
+	if variant == VariantXiaozhi {
+		if err := need("factory", factoryAppOffset, xiaozhiFactorySize); err != nil {
 			return err
 		}
-		if err := need("imgava", imgavaOffset, 1048576); err != nil {
+		if err := need("petart", xiaozhiPetartOffset, xiaozhiPetartSize); err != nil {
 			return err
 		}
-		if err := need("petart", petartOffset, petartSize); err != nil {
+		if err := need("companion", xiaozhiCompOffset, xiaozhiCompSize); err != nil {
 			return err
 		}
-		if pet := by[petartOffset]; len(pet) == 0 || len(pet) > petartSize {
-			return fmt.Errorf("%w: petart segment size invalid", ErrCorrupt)
+		if err := need("imgava", xiaozhiImgavaOffset, xiaozhiImgavaSize); err != nil {
+			return err
 		}
-	} else if variant.IsMotion() {
-		_, legacy := parts["legacy_cardid"]
-		_, current := parts["cardid"]
-		if legacy == current {
-			return fmt.Errorf("%w: expected exactly one Motion identity partition", ErrCorrupt)
-		}
-		identity := "cardid"
-		if legacy {
-			identity = "legacy_cardid"
-		}
-		if err := need(identity, CardIDOffset, CardIDSize); err != nil {
+		if err := need("cardid", XiaozhiCardIDOffset, CardIDSize); err != nil {
 			return err
 		}
 		if err := need("netcfg", netcfgOffset, netcfgSize); err != nil {
@@ -675,33 +720,50 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 		if err := need("recovery", installerOffset, installerSize); err != nil {
 			return err
 		}
-		if inst := by[installerOffset]; len(inst) == 0 || len(inst) > installerSize {
-			return fmt.Errorf("%w: installer segment size invalid", ErrCorrupt)
+		if app := by[factoryAppOffset]; len(app) == 0 || len(app) > xiaozhiFactorySize {
+			return fmt.Errorf("%w: xiaozhi factory segment size invalid", ErrCorrupt)
+		}
+		if pet := by[xiaozhiPetartOffset]; len(pet) == 0 || len(pet) > xiaozhiPetartSize {
+			return fmt.Errorf("%w: xiaozhi petart segment size invalid", ErrCorrupt)
+		}
+		if comp := by[xiaozhiCompOffset]; len(comp) == 0 || len(comp) > xiaozhiCompSize {
+			return fmt.Errorf("%w: xiaozhi companion segment size invalid", ErrCorrupt)
+		}
+		if ava := by[xiaozhiImgavaOffset]; len(ava) == 0 || len(ava) > xiaozhiImgavaSize {
+			return fmt.Errorf("%w: xiaozhi imgava segment size invalid", ErrCorrupt)
+		}
+		if rec := by[installerOffset]; len(rec) == 0 || len(rec) > installerSize {
+			return fmt.Errorf("%w: xiaozhi recovery segment size invalid", ErrCorrupt)
 		}
 	} else {
-		ava := by[imgavaOffset]
-		if len(ava) != 1048576 || string(ava[:4]) != "AVA1" {
-			return fmt.Errorf("%w: imgava invalid", ErrCorrupt)
-		}
-		if err := need("cardid", CardIDOffset, CardIDSize); err != nil {
+		if err := need("factory", factoryAppOffset, 3145728); err != nil {
 			return err
 		}
-		if err := need("imgava", imgavaOffset, 1048576); err != nil {
-			return err
-		}
-		switch variant {
-		case VariantTrae:
-			if err := need("recovery", traeRecOffset, traeRecSize); err != nil {
+
+		if variant == VariantJD {
+			if err := need("cardid", CardIDOffset, CardIDSize); err != nil {
 				return err
 			}
-			if _, ok := parts["imguser"]; ok {
-				return fmt.Errorf("%w: trae firmware must not have imguser", ErrCorrupt)
+			if err := need("imgava", imgavaOffset, 1048576); err != nil {
+				return err
 			}
-			if rec := by[traeRecOffset]; len(rec) == 0 || len(rec) > traeRecSize {
-				return fmt.Errorf("%w: trae recovery size invalid", ErrCorrupt)
+			if err := need("petart", petartOffset, petartSize); err != nil {
+				return err
 			}
-		case VariantStandardCN, VariantStandardIntl:
-			if err := need("imguser", 3514368, 131072); err != nil {
+			if pet := by[petartOffset]; len(pet) == 0 || len(pet) > petartSize {
+				return fmt.Errorf("%w: petart segment size invalid", ErrCorrupt)
+			}
+		} else if variant.IsMotion() {
+			_, legacy := parts["legacy_cardid"]
+			_, current := parts["cardid"]
+			if legacy == current {
+				return fmt.Errorf("%w: expected exactly one Motion identity partition", ErrCorrupt)
+			}
+			identity := "cardid"
+			if legacy {
+				identity = "legacy_cardid"
+			}
+			if err := need(identity, CardIDOffset, CardIDSize); err != nil {
 				return err
 			}
 			if err := need("netcfg", netcfgOffset, netcfgSize); err != nil {
@@ -713,13 +775,50 @@ func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
 			if inst := by[installerOffset]; len(inst) == 0 || len(inst) > installerSize {
 				return fmt.Errorf("%w: installer segment size invalid", ErrCorrupt)
 			}
-		default:
-			return fmt.Errorf("%w: unsupported variant %q", ErrCorrupt, variant)
+		} else {
+			ava := by[imgavaOffset]
+			if len(ava) != 1048576 || string(ava[:4]) != "AVA1" {
+				return fmt.Errorf("%w: imgava invalid", ErrCorrupt)
+			}
+			if err := need("cardid", CardIDOffset, CardIDSize); err != nil {
+				return err
+			}
+			if err := need("imgava", imgavaOffset, 1048576); err != nil {
+				return err
+			}
+			switch variant {
+			case VariantTrae:
+				if err := need("recovery", traeRecOffset, traeRecSize); err != nil {
+					return err
+				}
+				if _, ok := parts["imguser"]; ok {
+					return fmt.Errorf("%w: trae firmware must not have imguser", ErrCorrupt)
+				}
+				if rec := by[traeRecOffset]; len(rec) == 0 || len(rec) > traeRecSize {
+					return fmt.Errorf("%w: trae recovery size invalid", ErrCorrupt)
+				}
+			case VariantStandardCN, VariantStandardIntl:
+				if err := need("imguser", 3514368, 131072); err != nil {
+					return err
+				}
+				if err := need("netcfg", netcfgOffset, netcfgSize); err != nil {
+					return err
+				}
+				if err := need("recovery", installerOffset, installerSize); err != nil {
+					return err
+				}
+				if inst := by[installerOffset]; len(inst) == 0 || len(inst) > installerSize {
+					return fmt.Errorf("%w: installer segment size invalid", ErrCorrupt)
+				}
+			default:
+				return fmt.Errorf("%w: unsupported variant %q", ErrCorrupt, variant)
+			}
 		}
 	}
 
+	cardOff := variant.CardIDOffset()
 	for _, s := range segs {
-		if s.Offset < CardIDOffset+CardIDSize && s.Offset+len(s.Data) > CardIDOffset {
+		if s.Offset < cardOff+CardIDSize && s.Offset+len(s.Data) > cardOff {
 			return fmt.Errorf("%w: segment at 0x%x overlaps cardid", ErrCorrupt, s.Offset)
 		}
 		if s.Offset < 0 || s.Offset+len(s.Data) > FlashSize {

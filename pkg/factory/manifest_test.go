@@ -18,6 +18,8 @@ func TestNormalizeAndReadProduct(t *testing.T) {
 	cases := map[string]string{
 		"ai-passport-motion": "motion",
 		"motion_passport":    "motion",
+		"xiaozhi-passport":   "xiaozhi",
+		"XiaoZhi":            "xiaozhi",
 		"jd-passport":        "jd",
 		"watcha-passport":    "watcha",
 		"trae-card":          "trae",
@@ -32,6 +34,9 @@ func TestNormalizeAndReadProduct(t *testing.T) {
 	}
 	if got := NormalizeProduct(ReadProductValue([]byte(`{"landing_kind":"ai-passport-motion","product_type":"plush"}`))); got != "motion" {
 		t.Fatalf("landing_kind priority failed: %q", got)
+	}
+	if got := NormalizeProduct(ReadProductValue([]byte(`{"matched":true,"product_key":"xiaozhi-passport","landing_kind":"ai-passport","hardware_series":"p20"}`))); got != "xiaozhi" {
+		t.Fatalf("xiaozhi product_key priority failed: %q", got)
 	}
 	if got := NormalizeProduct(ReadProductValue([]byte(`{"data":{"device":{"product_key":"trae-card"}}}`))); got != "trae" {
 		t.Fatalf("nested product_key failed: %q", got)
@@ -80,6 +85,9 @@ func TestResolveVariantAndIntlOrigin(t *testing.T) {
 	if ResolveVariant("motion", false) != VariantMotion || ResolveVariant("motion", true) != VariantMotion {
 		t.Fatal("motion resolve mismatch")
 	}
+	if ResolveVariant("xiaozhi", false) != VariantXiaozhi || ResolveVariant("xiaozhi", true) != VariantXiaozhi {
+		t.Fatal("xiaozhi resolve mismatch")
+	}
 	if ResolveVariant("standard", false) != VariantStandardCN || ResolveVariant("standard", true) != VariantStandardIntl {
 		t.Fatal("standard resolve mismatch")
 	}
@@ -104,7 +112,7 @@ func TestResolveVariantAndIntlOrigin(t *testing.T) {
 			motionCount++
 		}
 	}
-	if len(AllVariants) != 6 || motionCount != 1 {
+	if len(AllVariants) != 7 || motionCount != 1 {
 		t.Fatalf("unexpected restore options %v", AllVariants)
 	}
 	watcha := append([]byte{0xE9}, make([]byte, watchaSize-1)...)
@@ -310,5 +318,92 @@ func TestDownloadStandardCNManifestAndCheck(t *testing.T) {
 	}
 	if err := CheckManifestSegments(missingInstSegs, VariantStandardCN); err == nil {
 		t.Fatal("expected Standard CN without installer segment to fail")
+	}
+}
+
+func TestDownloadXiaozhiManifestAndBootMarkerCleanup(t *testing.T) {
+	boot := append([]byte{0xE9}, make([]byte, 255)...)
+	table := makePartitionTable([][3]any{
+		{"factory", factoryAppOffset, xiaozhiFactorySize},
+		{"petart", xiaozhiPetartOffset, xiaozhiPetartSize},
+		{"companion", xiaozhiCompOffset, xiaozhiCompSize},
+		{"imgava", xiaozhiImgavaOffset, xiaozhiImgavaSize},
+		{"cardid", XiaozhiCardIDOffset, CardIDSize},
+		{"netcfg", netcfgOffset, netcfgSize},
+		{"recovery", installerOffset, installerSize},
+	})
+	app := append([]byte{0xE9}, make([]byte, 1023)...)
+	petart := make([]byte, 0x0A0000) // spans 0x356000; allowed because XiaoZhi cardid is at 0x66A000
+	companion := make([]byte, 512)
+	imgava := make([]byte, 512)
+	rec := append([]byte{0xE9}, make([]byte, 511)...)
+	blobs := map[string][]byte{
+		"bootloader.bin":      boot,
+		"partition-table.bin": table,
+		"trae_card.bin":       app,
+		"petart.bin":          petart,
+		"companion.bin":       companion,
+		"imgava.bin":          imgava,
+		"mobile-recovery.bin": rec,
+	}
+	addrs := Addresses(VariantXiaozhi)
+	if len(addrs) != 7 || addrs["mobile-recovery.bin"] != installerOffset {
+		t.Fatalf("unexpected XiaoZhi addresses: %v", addrs)
+	}
+	var files []manifestFile
+	for name, b := range blobs {
+		sum := sha256.Sum256(b)
+		files = append(files, manifestFile{
+			Name: name, Address: addrs[name], Size: len(b), SHA256: hex.EncodeToString(sum[:]),
+		})
+	}
+	manBytes, _ := json.Marshal(manifestDoc{
+		Version:         "2.1.0-xiaozhi.52",
+		FirmwareCommit:  "v2.1.0-xiaozhi.52",
+		ProductKey:      "xiaozhi-passport",
+		HardwareVersion: "v1.0.0",
+		Files:           files,
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/assets/firmwares/xiaozhi-passport/manifest.json" {
+			_, _ = w.Write(manBytes)
+			return
+		}
+		for name, b := range blobs {
+			if r.URL.Path == "/assets/firmwares/xiaozhi-passport/"+name {
+				_, _ = w.Write(b)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	img, err := Download(context.Background(), srv.Client(), srv.URL, VariantXiaozhi, t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("Download(VariantXiaozhi) failed: %v", err)
+	}
+	if img.Version != "2.1.0-xiaozhi.52" || len(img.Segments) != 7 {
+		t.Fatalf("unexpected XiaoZhi download: ver=%s segs=%d", img.Version, len(img.Segments))
+	}
+	if err := CheckManifestSegments(append(img.Segments, esp.Segment{Offset: XiaozhiCardIDOffset - 1, Data: []byte{1, 2}}), VariantXiaozhi); err == nil {
+		t.Fatal("expected segment overlapping XiaoZhi cardid @ 0x66A000 to fail")
+	}
+
+	for _, v := range []Variant{VariantStandardCN, VariantStandardIntl, VariantMotion, VariantMotionCN, VariantMotionIntl, VariantXiaozhi} {
+		cleanup := CleanupSegments(v)
+		if len(cleanup) != 2 || cleanup[0].Offset != InstallJournalOffset || cleanup[1].Offset != PassportRequestOffset {
+			t.Fatalf("unexpected cleanup segments for %s: %+v", v, cleanup)
+		}
+		for _, seg := range cleanup {
+			if len(seg.Data) != BootMarkerSize || bytes.Count(seg.Data, []byte{0xFF}) != BootMarkerSize {
+				t.Fatalf("cleanup segment at 0x%x not 4 KiB of 0xFF", seg.Offset)
+			}
+		}
+	}
+	for _, v := range []Variant{VariantTrae, VariantJD, VariantWatcha} {
+		if got := CleanupSegments(v); len(got) != 0 {
+			t.Fatalf("expected no cleanup segments for %s, got %d", v, len(got))
+		}
 	}
 }
