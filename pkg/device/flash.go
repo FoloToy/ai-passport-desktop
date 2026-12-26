@@ -12,9 +12,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/FoloToy/ai-passport-desktop/pkg/esp"
+	"github.com/FoloToy/ai-passport-desktop/pkg/factory"
 	"github.com/FoloToy/ai-passport-desktop/pkg/firmware"
 )
 
@@ -225,11 +227,13 @@ func flashImage(ctx context.Context, connect Connector, req Request, on func(Eve
 					return coded("write", "%v", err)
 				}
 			}
-			segs := make([]esp.Segment, 0, len(usbPlan.Segments))
+			segs := make([]esp.Segment, 0, len(usbPlan.Segments)+2)
 			for _, s := range usbPlan.Segments {
 				segs = append(segs, esp.Segment{Offset: s.Offset, Data: s.Data})
 			}
-			log(fmt.Sprintf("Resident wireless installer detected — preserving installer while writing play (%d segments)", len(segs)))
+			segs = append(segs, factory.BootMarkerCleanupSegments()...)
+			sort.Slice(segs, func(i, k int) bool { return segs[i].Offset < segs[k].Offset })
+			log(fmt.Sprintf("Resident wireless installer detected — preserving installer while writing play (%d segments, clearing boot markers)", len(segs)))
 			on(Event{Type: "stage", Stage: "writing"})
 			if err = d.Write(segs, percent(on)); err != nil {
 				return coded("write", "Write failed: %v", err)

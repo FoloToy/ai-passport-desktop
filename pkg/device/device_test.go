@@ -823,9 +823,11 @@ func TestOnlineMotionRestoreAndVaultRecovery(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Device has blank cardid @ 0x356000, but valid vaulted identity @ 0x6B4000.
+	// Device has blank cardid @ 0x356000, valid vaulted identity @ 0x6B4000, and stale install markers @ 0x6B8000 / 0x6BA000.
 	d := newFake()
 	copy(d.flash[CardIDOffset:], bytes.Repeat([]byte{0xFF}, CardIDSize))
+	binary.LittleEndian.PutUint32(d.flash[factory.InstallJournalOffset:], 0x49505234)
+	binary.LittleEndian.PutUint32(d.flash[factory.PassportRequestOffset:], 0x4D495350)
 	vaulted, err := firmware.BuildCardID("4c11ae326234", "vault-secret", "folotoy", "v1.0.0")
 	if err != nil {
 		t.Fatal(err)
@@ -850,7 +852,111 @@ func TestOnlineMotionRestoreAndVaultRecovery(t *testing.T) {
 	if !bytes.Equal(d.flash[0x6C0000:0x6C0000+len(inst)], inst) {
 		t.Fatal("motion installer segment was not written")
 	}
+	if bytes.Count(d.flash[factory.InstallJournalOffset:factory.InstallJournalOffset+factory.BootMarkerSize], []byte{0xFF}) != factory.BootMarkerSize {
+		t.Fatal("INSTALL_JOURNAL @ 0x6B8000 was not erased during restore")
+	}
+	if bytes.Count(d.flash[factory.PassportRequestOffset:factory.PassportRequestOffset+factory.BootMarkerSize], []byte{0xFF}) != factory.BootMarkerSize {
+		t.Fatal("PASSPORT_REQUEST_ADDR @ 0x6BA000 was not erased during restore")
+	}
 	if !strings.Contains(strings.Join(stages(*events), ","), "downloading") {
 		t.Fatalf("expected downloading stage, got %v", stages(*events))
+	}
+}
+
+func TestOnlineXiaozhiRestoreMigratesCardIDAndClearsJournal(t *testing.T) {
+	boot := append([]byte{0xE9}, make([]byte, 255)...)
+	table := bytes.Repeat([]byte{0xFF}, 3072)
+	writeEnt := func(idx int, name string, off, sz uint32) {
+		base := idx * 32
+		table[base], table[base+1] = 0xAA, 0x50
+		binary.LittleEndian.PutUint32(table[base+4:], off)
+		binary.LittleEndian.PutUint32(table[base+8:], sz)
+		for k := 12; k < 32; k++ {
+			table[base+k] = 0
+		}
+		copy(table[base+12:base+28], name)
+	}
+	writeEnt(0, "factory", 0x10000, 0x2CE000)
+	writeEnt(1, "petart", 0x2DE000, 0x0DD000)
+	writeEnt(2, "companion", 0x3BB000, 0x192000)
+	writeEnt(3, "imgava", 0x54D000, 0x020000)
+	writeEnt(4, "cardid", factory.XiaozhiCardIDOffset, CardIDSize)
+	writeEnt(5, "netcfg", 0x6BC000, 0x4000)
+	writeEnt(6, "recovery", 0x6C0000, 0x140000)
+	app := append([]byte{0xE9}, make([]byte, 1023)...)
+	petart := bytes.Repeat([]byte{0x5A}, 0x090000) // overlaps 0x356000
+	companion := bytes.Repeat([]byte{0x3C}, 512)
+	imgava := bytes.Repeat([]byte{0x11}, 512)
+	rec := append([]byte{0xE9}, make([]byte, 511)...)
+	blobs := map[string][]byte{
+		"bootloader.bin":      boot,
+		"partition-table.bin": table,
+		"trae_card.bin":       app,
+		"petart.bin":          petart,
+		"companion.bin":       companion,
+		"imgava.bin":          imgava,
+		"mobile-recovery.bin": rec,
+	}
+	addrs := factory.Addresses(factory.VariantXiaozhi)
+	type mfile struct {
+		Name    string `json:"name"`
+		Address int    `json:"address"`
+		Size    int    `json:"size"`
+		SHA256  string `json:"sha256"`
+	}
+	var mfiles []mfile
+	for name, b := range blobs {
+		s := sha256.Sum256(b)
+		mfiles = append(mfiles, mfile{Name: name, Address: addrs[name], Size: len(b), SHA256: hex.EncodeToString(s[:])})
+	}
+	manBytes, _ := json.Marshal(map[string]any{
+		"version": "2.1.0-xiaozhi.52", "firmwareCommit": "v2.1.0-xiaozhi.52", "productKey": "xiaozhi-passport", "hardwareVersion": "v1.0.0", "files": mfiles,
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/devices/landing" {
+			_, _ = w.Write([]byte(`{"matched":true,"product_key":"xiaozhi-passport","landing_kind":"ai-passport","hardware_series":"p20"}`))
+			return
+		}
+		if r.URL.Path == "/assets/firmwares/xiaozhi-passport/manifest.json" {
+			_, _ = w.Write(manBytes)
+			return
+		}
+		for name, b := range blobs {
+			if r.URL.Path == "/assets/firmwares/xiaozhi-passport/"+name {
+				_, _ = w.Write(b)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	// Device has identity at standard 0x356000 (blank at 0x66A000) and a stuck 0x49505234 install journal at 0x6B8000.
+	d := newFake()
+	copy(d.flash[factory.XiaozhiCardIDOffset:], bytes.Repeat([]byte{0xFF}, CardIDSize))
+	stdID, err := firmware.BuildCardID("4c11ae326234", "xz-secret", "folotoy", "v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(d.flash[CardIDOffset:], stdID)
+	binary.LittleEndian.PutUint32(d.flash[factory.InstallJournalOffset:], 0x49505234)
+
+	j, _ := newJob(t, d, "restore", nil)
+	j.onlineOrigin = srv.URL
+	j.cacheDir = t.TempDir()
+	j.httpClient = srv.Client()
+
+	res, err := j.run()
+	if err != nil {
+		t.Fatalf("online xiaozhi restore failed: %v", err)
+	}
+	if res.CardID != "keys" {
+		t.Fatalf("expected restored xiaozhi cardid keys, got %q", res.CardID)
+	}
+	if got := firmware.ReadCardID(d.flash[factory.XiaozhiCardIDOffset : factory.XiaozhiCardIDOffset+CardIDSize]); got == nil || got["DeviceSecret"] != "xz-secret" {
+		t.Fatalf("identity was not migrated to 0x66A000: %+v", got)
+	}
+	if bytes.Count(d.flash[factory.InstallJournalOffset:factory.InstallJournalOffset+factory.BootMarkerSize], []byte{0xFF}) != factory.BootMarkerSize {
+		t.Fatal("INSTALL_JOURNAL @ 0x6B8000 was not erased during XiaoZhi restore")
 	}
 }

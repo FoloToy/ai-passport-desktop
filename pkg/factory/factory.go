@@ -24,6 +24,12 @@ const (
 	// CardIDOffset and CardIDSize locate the per-device identity partition.
 	CardIDOffset = 0x356000
 	CardIDSize   = 0x4000
+	// XiaozhiCardIDOffset locates the identity partition on XiaoZhi AI Passport firmware.
+	XiaozhiCardIDOffset = 0x66A000
+	// InstallJournalOffset and PassportRequestOffset hold resident-recovery boot markers (4 KiB each).
+	InstallJournalOffset  = 0x6B8000
+	PassportRequestOffset = 0x6BA000
+	BootMarkerSize        = 0x1000
 )
 
 // Segment is one file written at a fixed flash offset.
