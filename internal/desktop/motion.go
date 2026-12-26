@@ -71,7 +71,8 @@ func (s *Server) serveMotionGamesAPI(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// validateMotionPath validates that a /motion-games/* request path is safe and contains
+// validateMotionPath validates that a Motion asset request path (/motion-games/*,
+// /api/motion-games/play/*, or /api/motion-games/media/*) is safe and contains
 // no path traversal segments or backslashes.
 func validateMotionPath(r *http.Request) (string, bool) {
 	rawPath := r.URL.Path
@@ -91,10 +92,12 @@ func validateMotionPath(r *http.Request) (string, bool) {
 	if trailing && !strings.HasSuffix(cleaned, "/") {
 		cleaned += "/"
 	}
-	if !strings.HasPrefix(cleaned, "/motion-games/") || cleaned == "/motion-games/" {
-		return "", false
+	for _, prefix := range []string{"/motion-games/", "/api/motion-games/play/", "/api/motion-games/media/"} {
+		if strings.HasPrefix(cleaned, prefix) && cleaned != prefix {
+			return cleaned, true
+		}
 	}
-	return cleaned, true
+	return "", false
 }
 
 // injectMotionPolyfill injects the Desktop native BLE Web Bluetooth polyfill script
@@ -172,11 +175,16 @@ func (s *Server) serveMotionAsset(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Bad gateway", http.StatusBadGateway)
 			return
 		}
-		injected := injectMotionPolyfill(raw)
+		// Packaged v2 games (/api/motion-games/play/*) already carry upstream's PassportGame v2
+		// bridge + adapter; only inject the legacy Web Bluetooth polyfill into /motion-games/* HTML.
+		out := raw
+		if strings.HasPrefix(cleanPath, "/motion-games/") && !bytes.Contains(raw, []byte("__bridgeV2")) {
+			out = injectMotionPolyfill(raw)
+		}
 		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(injected)
+		_, _ = w.Write(out)
 		return
 	}
 

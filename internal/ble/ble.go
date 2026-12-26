@@ -169,7 +169,11 @@ func New(radio Radio) *Bridge {
 	return &Bridge{radio: radio, devices: map[string]*seen{}, conns: map[int]*conn{}, now: time.Now}
 }
 
-func (b *Bridge) enable() error {
+type resetter interface {
+	Reset()
+}
+
+func (b *Bridge) enable(force bool) error {
 	if b.radio == nil {
 		return coded(CodeUnavailable, errors.New("bluetooth is not supported in this build"))
 	}
@@ -178,7 +182,7 @@ func (b *Bridge) enable() error {
 		b.mu.Unlock()
 		return nil
 	}
-	if b.enableErr != nil && b.now().Sub(b.triedAt) < 3*time.Second {
+	if !force && b.enableErr != nil && b.now().Sub(b.triedAt) < 3*time.Second {
 		err := b.enableErr
 		b.mu.Unlock()
 		return err
@@ -192,13 +196,13 @@ func (b *Bridge) enable() error {
 		b.enableErr = coded(CodeUnavailable, err)
 		return b.enableErr
 	}
-	b.enabled, b.enableErr = true, nil
+	b.enabled, b.enableErr, b.scanErr = true, nil, nil
 	return nil
 }
 
 // startScan scans for d (extending a running scan).
-func (b *Bridge) startScan(d time.Duration) error {
-	if err := b.enable(); err != nil {
+func (b *Bridge) startScan(d time.Duration, force bool) error {
+	if err := b.enable(force); err != nil {
 		return err
 	}
 	d = min(max(d, 3*time.Second), maxScan)
@@ -213,12 +217,23 @@ func (b *Bridge) startScan(d time.Duration) error {
 	b.scanStop = cancel
 	go func() {
 		err := b.radio.Scan(ctx, b.found)
+		var resetRadio bool
 		b.mu.Lock()
 		if err != nil && ctx.Err() == nil {
 			b.scanErr = err
+			b.enabled = false
+			b.enableErr = nil
+			b.triedAt = time.Time{}
+			b.devices = map[string]*seen{}
+			resetRadio = true
 		}
 		b.scanStop = nil
 		b.mu.Unlock()
+		if resetRadio {
+			if rr, ok := b.radio.(resetter); ok {
+				rr.Reset()
+			}
+		}
 		cancel()
 	}()
 	go func() {
@@ -311,7 +326,7 @@ func (b *Bridge) list() []Advert {
 }
 
 func (b *Bridge) connect(ctx context.Context, id string) (*conn, error) {
-	if err := b.enable(); err != nil {
+	if err := b.enable(false); err != nil {
 		return nil, err
 	}
 	b.stopScan()
@@ -419,6 +434,7 @@ func (b *Bridge) Close() {
 
 type request struct {
 	Seconds float64  `json:"seconds"`
+	Force   bool     `json:"force"`
 	ID      string   `json:"id"`
 	Conn    int      `json:"conn"`
 	Service string   `json:"service"`
@@ -462,8 +478,16 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "devices":
 			b.mu.Lock()
 			scanning := b.scanStop != nil
+			var scanErr string
+			if b.scanErr != nil {
+				scanErr = b.scanErr.Error()
+			}
 			b.mu.Unlock()
-			reply(w, 200, map[string]any{"scanning": scanning, "devices": b.list()})
+			resp := map[string]any{"scanning": scanning, "devices": b.list()}
+			if scanErr != "" {
+				resp["scanError"] = scanErr
+			}
+			reply(w, 200, resp)
 		default:
 			http.NotFound(w, r)
 		}
@@ -481,7 +505,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	service, char := strings.ToLower(req.Service), strings.ToLower(req.Char)
 	switch op {
 	case "scan":
-		if err := b.startScan(time.Duration(req.Seconds * float64(time.Second))); err != nil {
+		if err := b.startScan(time.Duration(req.Seconds*float64(time.Second)), req.Force); err != nil {
 			fail(w, err)
 			return
 		}

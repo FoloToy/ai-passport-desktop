@@ -448,6 +448,13 @@ func TestMotionGamesAPIAndAssetProxy(t *testing.T) {
 		case "/motion-games/coast.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write([]byte("JPEGDATA"))
+		case "/api/motion-games/play/race/12/index.html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Frame-Options", "DENY")
+			_, _ = w.Write([]byte(`<!doctype html><html><head><script>window.PassportGame={__bridgeV2:true};</script></head><body><h1>Packaged Race</h1></body></html>`))
+		case "/api/motion-games/media/race/12/lesson-zh":
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write([]byte("MP4DATA"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -492,12 +499,34 @@ func TestMotionGamesAPIAndAssetProxy(t *testing.T) {
 		t.Fatalf("asset proxy failed: %d %q", wImg.Code, wImg.Body.String())
 	}
 
+	// 3b. Packaged v2 game HTML & media under /api/motion-games/{play,media}/* proxy without X-Plays-Token,
+	// strip X-Frame-Options, set frame-ancestors 'self', and do not inject legacy polyfill into __bridgeV2 HTML.
+	wPkgHTML := do(s, "GET", "/api/motion-games/play/race/12/index.html?lang=zh-CN", "", "")
+	if wPkgHTML.Code != http.StatusOK {
+		t.Fatalf("packaged html proxy failed: %d", wPkgHTML.Code)
+	}
+	if strings.Contains(wPkgHTML.Body.String(), "/motion-pad-polyfill.js") {
+		t.Fatalf("packaged v2 html should not inject legacy polyfill: %s", wPkgHTML.Body.String())
+	}
+	if xfo := wPkgHTML.Header().Get("X-Frame-Options"); xfo != "" {
+		t.Fatalf("X-Frame-Options should be cleared on packaged html, got %q", xfo)
+	}
+	if csp := wPkgHTML.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") {
+		t.Fatalf("unexpected packaged game CSP: %s", csp)
+	}
+	wMedia := do(s, "GET", "/api/motion-games/media/race/12/lesson-zh", "", "")
+	if wMedia.Code != http.StatusOK || wMedia.Body.String() != "MP4DATA" {
+		t.Fatalf("packaged media proxy failed: %d %q", wMedia.Code, wMedia.Body.String())
+	}
+
 	// 4. Path traversal attempts are rejected with 400.
 	for _, bad := range []string{
 		"/motion-games/../api/state",
 		"/motion-games/race/../../etc/passwd",
 		"/motion-games/%2e%2e/secret",
 		"/motion-games/foo\\bar",
+		"/api/motion-games/play/../secret",
+		"/api/motion-games/media/%2e%2e/secret",
 	} {
 		req := httptest.NewRequest("GET", "http://example.local"+bad, nil)
 		rec := httptest.NewRecorder()

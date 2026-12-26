@@ -161,11 +161,12 @@ Object.assign(I18N.en, {
 
 /* ---------------- state ---------------- */
 const BL = {
-  st: null, // bridge state {supported, ready, error}
+  st: null, // bridge state {supported, ready, error, scanError}
   stError: '',
   list: [], // classified nearby devices
   scanning: false,
   scanTimer: null,
+  scanIntervalMs: 0,
   listTimer: null,
   conn: null, // the one Bluetooth connection (BridgeConnection)
   inst: null, // device in install mode
@@ -176,6 +177,9 @@ const BL = {
   crop: null,
   charset: null,
 };
+
+const BLE_SCAN_INTERVAL_MS = 20000;
+const BLE_RETRY_INTERVAL_MS = 3500;
 
 const PP = { NAME: 47, TITLE: 47, INTRO_CHARS: 15, INTRO_BYTES: 45, SCORE: 1024, MAX_IMG: 124 * 1024, FULL_TARGET: 28 * 1024,
   SCORE_DEFAULT: 'passport:d=4,o=5,b=120:c,e,g,c6', INTRO_DEFAULT: '探索 AI 的无限可能' };
@@ -231,36 +235,65 @@ function bleWantsScan() {
 }
 
 async function bleState() {
-  try { BL.st = await PB.bridge.state(); BL.stError = BL.st.error || ''; } catch (e) { BL.stError = bleMsg(e); }
+  try { BL.st = await PB.bridge.state(); BL.stError = BL.st.error || BL.st.scanError || ''; } catch (e) { BL.stError = bleMsg(e); }
 }
 
-async function bleScanTick() {
+function bleRescheduleScan() {
+  if (!BL.scanTimer) return;
+  const wantMs = BL.stError ? BLE_RETRY_INTERVAL_MS : BLE_SCAN_INTERVAL_MS;
+  if (BL.scanIntervalMs === wantMs) return;
+  clearInterval(BL.scanTimer);
+  BL.scanIntervalMs = wantMs;
+  BL.scanTimer = setInterval(() => bleScanTick(false), wantMs);
+}
+
+async function bleScanTick(force = false) {
+  const hadError = !!BL.stError;
   try {
-    await PB.bridge.scan(30);
+    await PB.bridge.scan(30, force);
     BL.stError = '';
-  } catch (e) { BL.stError = bleMsg(e); BL.scanning = false; bleChanged(); }
+    BL.scanning = true;
+    bleRescheduleScan();
+    if (hadError) bleChanged();
+  } catch (e) {
+    BL.stError = bleMsg(e);
+    BL.scanning = false;
+    BL.list = [];
+    bleRescheduleScan();
+    bleChanged();
+  }
 }
 
 async function bleListTick() {
   try {
     const r = await PB.bridge.devices();
-    BL.scanning = r.scanning;
-    BL.list = r.devices.map(bleClassify).filter(Boolean);
+    BL.scanning = !!r.scanning;
+    if (r.scanError) {
+      BL.stError = r.scanError;
+      BL.list = [];
+      bleRescheduleScan();
+      bleChanged();
+      return;
+    }
+    BL.list = (r.devices || []).map(bleClassify).filter(Boolean);
   } catch { /* keep the last list */ }
   bleNearbyChanged();
 }
 
 /** Starts or stops scanning to match the screen. Called after every render. */
-function bleSyncScan() {
+function bleSyncScan(force = false) {
   const want = bleWantsScan();
   if (want && !BL.scanTimer) {
-    bleScanTick();
-    bleListTick();
-    BL.scanTimer = setInterval(bleScanTick, 20000);
+    const ms = BL.stError ? BLE_RETRY_INTERVAL_MS : BLE_SCAN_INTERVAL_MS;
+    BL.scanIntervalMs = ms;
+    BL.scanTimer = setInterval(() => bleScanTick(false), ms);
     BL.listTimer = setInterval(bleListTick, 1200);
+    bleScanTick(force);
+    bleListTick();
   } else if (!want && BL.scanTimer) {
     clearInterval(BL.scanTimer); clearInterval(BL.listTimer);
     BL.scanTimer = BL.listTimer = null;
+    BL.scanIntervalMs = 0;
     BL.scanning = false;
     PB.bridge.stopScan().catch(() => {});
   }
@@ -269,9 +302,17 @@ function bleSyncScan() {
 function bleRescan() {
   BL.list = [];
   BL.stError = '';
-  if (BL.scanTimer) { clearInterval(BL.scanTimer); clearInterval(BL.listTimer); BL.scanTimer = BL.listTimer = null; }
+  if (BL.scanTimer) { clearInterval(BL.scanTimer); clearInterval(BL.listTimer); BL.scanTimer = BL.listTimer = null; BL.scanIntervalMs = 0; }
   bleChanged();
-  bleSyncScan();
+  bleSyncScan(true);
+}
+
+function bleOnResume() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (!bleWantsScan()) return;
+  if (BL.stError || !BL.scanning) {
+    bleScanTick(true).then(() => bleListTick());
+  }
 }
 
 const modePill = mode => `<span class="pill-s ${mode === 'installer' ? 'green' : mode === 'blufi' ? 'amber' : 'purple'}">${t('mode_' + mode)}</span>`;
@@ -691,6 +732,7 @@ function classifyWirelessError(e, failedAt) {
   const fallbackStage = failedAt === 'installing' ? 'write' : 'connect';
   switch (code) {
     case 'wifi_not_ready': return { stage: 'connect', errorCode: 'wifi_not_ready' };
+    case 'ble_disconnected_during_install': return { stage: 'write', errorCode: 'ble_disconnected_during_install' };
     case 'disconnected': return { stage: fallbackStage, errorCode: 'ble_disconnected' };
     case 'timeout': return { stage: fallbackStage, errorCode: 'ota_timeout' };
     case 'ota_error_1': return { stage: 'connect', errorCode: 'ota_wifi_error' };
@@ -810,7 +852,9 @@ function wirelessBody() {
     const instRows = installers.map(d => `<button class="list-row" data-action="wi-connect" data-id="${esc(d.id)}"><span><b>${esc(d.label)}</b><small>${d.rssi} dBm</small></span>${modePill('installer')}<i>›</i></button>`).join('');
     const wcRows = workcards.map(d => `<button class="list-row" data-action="wi-switch-workcard" data-id="${esc(d.id)}" data-sn="${esc(d.sn || '')}"><span><b>${esc(d.label)}</b><small>${t('wi_switch_from_wc')} · ${d.rssi} dBm</small></span>${modePill('workcard')}<i>›</i></button>`).join('');
     const rows = (instRows || wcRows) ? instRows + wcRows
-      : `<div class="searching">${BL.scanning ? `<span class="spinner"></span>${t('wi_searching')}` : t('wi_none')}</div>`;
+      : BL.stError
+        ? `<div class="notice red"><b>${t('ble_off')}</b><br>${esc(BL.stError)}<br><br>${t('ble_off_sub')}</div>`
+        : `<div class="searching">${BL.scanning ? `<span class="spinner"></span>${t('wi_searching')}` : t('wi_none')}</div>`;
     return `${head}<p class="m-sub"><b>${t('wi_steps')}</b></p>
       <ol class="ble-howto"><li><b>${t('wi_step1')}</b><small>${t('wi_step1_sub')} · <button class="link" data-action="wi-installer">${t('wi_installer_usb')}</button></small></li>
         <li><b>${t('wi_step2')}</b><small>${t('wi_step2_sub')}</small></li><li><b>${t('wi_step3')}</b><small>${t('wi_step3_sub')}</small></li></ol>
@@ -1486,6 +1530,9 @@ document.addEventListener('wheel', ev => {
   if (z) z.value = BL.crop.scale;
   cropDraw();
 }, { passive: false });
+
+window.addEventListener('focus', bleOnResume);
+document.addEventListener('visibilitychange', bleOnResume);
 
 window.addEventListener('pb-ready', () => {
   PB.setLanguage(lang);

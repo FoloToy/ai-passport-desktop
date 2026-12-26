@@ -45,12 +45,12 @@ async function call(op, body) {
   return data;
 }
 
-/** {supported, ready, scanning, error?} */
+/** {supported, ready, scanning, error?, scanError?} */
 export const state = () => call('state');
-/** Starts or extends a scan for `seconds`. */
-export const scan = (seconds = 20) => call('scan', { seconds });
+/** Starts or extends a scan for `seconds`. Set `force` to bypass enable-error cooldown. */
+export const scan = (seconds = 20, force = false) => call('scan', force ? { seconds, force: true } : { seconds });
 export const stopScan = () => call('scan/stop', {});
-/** {scanning, devices: [{id, name, rssi, services}]} */
+/** {scanning, scanError?, devices: [{id, name, rssi, services}]} */
 export const devices = () => call('devices');
 
 class BridgeConnection {

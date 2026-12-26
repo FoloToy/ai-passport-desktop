@@ -30,14 +30,22 @@ export const MTU = { [Mode.INSTALLER]: 517, [Mode.BLUFI]: 128, [Mode.WORK_CARD]:
 
 /** Classifies an advertisement by its service UUIDs (lower-case, 128-bit) and name; null if not ours. */
 export function classify(name, uuids = []) {
-  const set = new Set(uuids.map(u => String(u).toLowerCase()));
-  name = name || '';
-  if (set.has(recovery.SERVICE)) return Mode.INSTALLER;
-  if (set.has(blufi.SERVICE) || name.startsWith('BLUFI_')) return Mode.BLUFI;
+  const set = new Set((uuids || []).map(u => String(u).toLowerCase()));
+  const trimmed = String(name || '').trim();
+  const lower = trimmed.toLowerCase();
+  const hasInstallerSn = recovery.snFromName(trimmed) !== null;
+  const hasBlufiName = lower.startsWith('blufi_')
+    || (set.has(blufi.SERVICE) && (lower.includes('folo') || lower.includes('passport')));
+  // 0xFFF0 is a generic 16-bit vendor UUID shared by many unrelated BLE gadgets (e.g. "@26B90200").
+  // Require a valid AI Passport installer SN/name alongside it.
+  if (set.has(recovery.SERVICE) && hasInstallerSn) return Mode.INSTALLER;
+  // 0xFFFF is also a generic 16-bit UUID; require BLUFI_ or Folo/Passport naming.
+  if (hasBlufiName) return Mode.BLUFI;
+  // 128-bit TRAECARD service UUID is unique to AI Passport.
   if (set.has(workcard.SERVICE)) return Mode.WORK_CARD;
-  if (name.startsWith('AI-PASSPORT-OTA-') && recovery.snFromName(name)) return Mode.INSTALLER;
+  if (lower.startsWith('ai-passport-ota-') && hasInstallerSn) return Mode.INSTALLER;
   // The default 通行证 firmware may advertise only its SN as the name, with no room for the 128-bit UUID.
-  if (workcard.snFromName(name)) return Mode.WORK_CARD;
+  if (workcard.snFromName(trimmed)) return Mode.WORK_CARD;
   return null;
 }
 
