@@ -723,3 +723,234 @@ test('Owner preview normalization, sorting, newestGameId exclusion, amber badges
   assert.equal(apiCalls, callsBefore + 1, 'refreshCatalog must refetch /api/motion-games on active Motion tab');
   assert.equal(ui.state.games.some((g) => g.isOwnerPreview), false);
 });
+
+test('Sandbox bridge recordPlay callback, developer.avatarUrl parsing, and deduplicated play reporting', async () => {
+  // 1. normalizeMotionCatalog preserves developer.avatarUrl when present and omits it when absent
+  const parsed = MI.normalizeMotionCatalog({
+    authoritative: true,
+    games: [
+      {
+        id: 'star-catch',
+        isOfficial: false,
+        entryUrl: '/api/motion-games/play/star-catch/5/index.html',
+        coverUrl: '/api/motion-games/play/star-catch/5/cover.png',
+        title: { zh: '捕星手', en: 'Star Catcher' },
+        developer: { name: 'Alice', avatarUrl: 'https://cdn-passport.folotoy.cn/avatars/alice.webp' },
+        playCount: 10,
+      },
+      {
+        id: 'plain-dev',
+        isOfficial: false,
+        entryUrl: '/api/motion-games/play/plain-dev/1/index.html',
+        coverUrl: '/api/motion-games/play/plain-dev/1/cover.png',
+        title: { zh: '纯文本作者', en: 'Plain Dev' },
+        developer: { name: 'Bob' },
+      },
+      {
+        id: 'draft-game',
+        isOfficial: false,
+        isOwnerPreview: true,
+        reviewStatus: 'pending',
+        entryUrl: '/api/motion-games/preview/ptok/draft-game/1/index.html',
+        coverUrl: '/api/motion-games/preview/ptok/draft-game/1/cover.png',
+        title: { zh: '草稿游戏', en: 'Draft Game' },
+        playCount: 0,
+      },
+    ],
+  });
+  assert.equal(parsed.games[0].developer.name, 'Alice');
+  assert.equal(parsed.games[0].developer.avatarUrl, 'https://cdn-passport.folotoy.cn/avatars/alice.webp');
+  assert.equal(parsed.games[1].developer.name, 'Bob');
+  assert.equal('avatarUrl' in parsed.games[1].developer, false);
+
+  // 2. attachMotionSandboxBridge invokes onRecordPlay on { __pm: 1, dir: 'g2h', type: 'recordPlay' }
+  const msgListeners = new Set();
+  const fakeWin = {
+    addEventListener: (t, fn) => { if (t === 'message') msgListeners.add(fn); },
+    removeEventListener: (t, fn) => { if (t === 'message') msgListeners.delete(fn); },
+  };
+  const fakeIframeWin = { postMessage() {} };
+  const fakeIframe = { contentWindow: fakeIframeWin };
+  let recordPlayCalls = 0;
+  const handle = MI.attachMotionSandboxBridge({
+    iframe: fakeIframe,
+    zone: { seats: [undefined, undefined, undefined, undefined] },
+    gameId: 'star-catch',
+    hostWindow: fakeWin,
+    onRecordPlay: () => { recordPlayCalls++; },
+  });
+  for (const fn of msgListeners) {
+    fn({ source: {}, data: { __pm: 1, dir: 'g2h', type: 'recordPlay' } });
+    fn({ source: fakeIframeWin, data: { __pm: 1, dir: 'g2h', type: 'recordPlay' } });
+  }
+  assert.equal(recordPlayCalls, 1, 'attachMotionSandboxBridge must invoke onRecordPlay for iframe recordPlay messages');
+  handle.detach();
+
+  // 3. MotionZoneUI wires onRecordPlay -> anonymous X-Motion-Start beacon, deduplicates per session, skips owner previews
+  const zoneSource = fs.readFileSync(new URL('../motion-zone.js', import.meta.url), 'utf8');
+  const winListeners = new Map();
+  const elements = new Map();
+  const makeEl = (tag, id = '') => {
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      id,
+      dataset: {},
+      style: { setProperty() {} },
+      classList: { toggle() {}, add() {}, remove() {} },
+      children: [],
+      parentElement: null,
+      contentWindow: tag === 'iframe' ? { postMessage() {}, addEventListener() {} } : undefined,
+      focus() {},
+      addEventListener() {},
+      querySelector(sel) {
+        if (sel === 'iframe') return el.children.find((c) => c.tagName === 'IFRAME') || null;
+        return null;
+      },
+      querySelectorAll: () => [],
+      appendChild(child) {
+        child.parentElement = el;
+        el.children.push(child);
+        if (child.id) elements.set(child.id, child);
+        return child;
+      },
+      remove() {
+        if (el.id) elements.delete(el.id);
+        if (el.parentElement) {
+          el.parentElement.children = el.parentElement.children.filter((c) => c !== el);
+          el.parentElement = null;
+        }
+      },
+      set innerHTML(v) {
+        if (v === '') {
+          for (const c of el.children) c.parentElement = null;
+          el.children = [];
+        }
+      },
+      get innerHTML() { return ''; },
+    };
+    if (id) elements.set(id, el);
+    return el;
+  };
+  const body = makeEl('body', 'body');
+  const consoleRoot = makeEl('div', 'motion-console-root');
+  const doc = {
+    documentElement: {},
+    body,
+    fullscreenEnabled: false,
+    fullscreenElement: null,
+    getElementById: (id) => elements.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: (tag) => makeEl(tag),
+  };
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 860,
+    MotionInput: MI,
+    PB: { bridge: { scan: async () => {}, stopScan: async () => {}, devices: async () => ({ scanning: false, devices: [] }) } },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent() {},
+    matchMedia: () => ({ matches: true }),
+    getComputedStyle: () => ({ paddingLeft: '0' }),
+  };
+  const fetchCalls = [];
+  const ctx = vm.createContext({
+    window: win,
+    document: doc,
+    location: { hash: '#/motion' },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: {},
+    EventTarget,
+    Event,
+    DOMException,
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    queueMicrotask: () => {},
+    lang: 'zh',
+    esc: (v) => String(v ?? ''),
+    S: { server: { ble: true, origin: 'https://ai-passport.folotoy.cn' } },
+    C: { user: { id: 42 } },
+    parseRoute: () => ({ name: 'motion', game: '' }),
+    api: async () => ({
+      authoritative: true,
+      games: [
+        {
+          id: 'star-catch',
+          isOfficial: false,
+          entryUrl: '/api/motion-games/play/star-catch/5/index.html',
+          coverUrl: '/api/motion-games/play/star-catch/5/cover.png',
+          title: { zh: '捕星手', en: 'Star Catcher' },
+          playCount: 10,
+        },
+        {
+          id: 'draft-game',
+          isOfficial: false,
+          isOwnerPreview: true,
+          reviewStatus: 'pending',
+          entryUrl: '/api/motion-games/preview/ptok/draft-game/1/index.html',
+          coverUrl: '/api/motion-games/preview/ptok/draft-game/1/cover.png',
+          title: { zh: '草稿游戏', en: 'Draft Game' },
+          playCount: 0,
+        },
+      ],
+    }),
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, init });
+      return { ok: true, status: 204 };
+    },
+    console,
+  });
+
+  vm.runInContext(zoneSource, ctx);
+  const ui = win.MotionZoneUI;
+  await ui.fetchCatalog();
+
+  const emitRecordPlay = () => {
+    const iframe = ui.state.sandboxBridge?.getIframe?.();
+    assert.ok(iframe, 'sandbox bridge iframe must be mounted');
+    for (const fn of winListeners.get('message') || []) {
+      fn({ source: iframe.contentWindow, data: { __pm: 1, dir: 'g2h', type: 'recordPlay' } });
+    }
+  };
+
+  // Launch star-catch and emit recordPlay twice in the same session -> only 1 beacon, count 10 -> 11
+  ui.play('star-catch', true);
+  emitRecordPlay();
+  emitRecordPlay();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].url, '/motion-games/started/star-catch');
+  assert.equal(fetchCalls[0].init.headers['X-Motion-Start'], '1');
+  assert.equal(fetchCalls[0].init.cache, 'no-store');
+  assert.equal(fetchCalls[0].init.credentials, 'omit');
+  assert.equal(ui.state.counts['star-catch'], 11);
+
+  // Close and relaunch star-catch -> deduplication resets, second beacon fires, count 11 -> 12
+  ui.closeGame();
+  ui.play('star-catch', true);
+  emitRecordPlay();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(ui.state.counts['star-catch'], 12);
+
+  // Owner preview game must never send play count beacons
+  ui.closeGame();
+  ui.play('draft-game', true);
+  emitRecordPlay();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(ui.state.counts['draft-game'], undefined);
+  assert.ok(consoleRoot);
+});

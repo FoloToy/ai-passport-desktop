@@ -156,12 +156,15 @@ func (s *Server) serveMotionAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("User-Agent", "AIPassportPlays/"+s.Version+" (desktop)")
-	if acct := s.account(); acct != nil {
-		if tok := acct.SessionToken(); tok != "" {
-			req.Header.Set("Cookie", "passport_session="+tok)
+	isStartedBeacon := strings.HasPrefix(cleanPath, "/motion-games/started/")
+	if !isStartedBeacon {
+		if acct := s.account(); acct != nil {
+			if tok := acct.SessionToken(); tok != "" {
+				req.Header.Set("Cookie", "passport_session="+tok)
+			}
 		}
 	}
-	for _, h := range []string{"Range", "If-None-Match", "If-Modified-Since", "Accept"} {
+	for _, h := range []string{"Range", "If-None-Match", "If-Modified-Since", "Accept", "X-Motion-Start"} {
 		if v := r.Header.Get(h); v != "" {
 			req.Header.Set(h, v)
 		}
@@ -179,7 +182,7 @@ func (s *Server) serveMotionAsset(w http.ResponseWriter, r *http.Request) {
 	ct := resp.Header.Get("Content-Type")
 	isHTML := strings.Contains(strings.ToLower(ct), "text/html")
 
-	if isHTML && r.Method == http.MethodGet && resp.StatusCode == http.StatusOK {
+	if !isStartedBeacon && isHTML && r.Method == http.MethodGet && resp.StatusCode == http.StatusOK {
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 		if err != nil {
 			http.Error(w, "Bad gateway", http.StatusBadGateway)
@@ -207,6 +210,9 @@ func (s *Server) serveMotionAsset(w http.ResponseWriter, r *http.Request) {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)
 		}
+	}
+	if isStartedBeacon {
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {

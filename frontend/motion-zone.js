@@ -16,6 +16,7 @@
   const TILE_GAP = 20;
   const RETRY_FOR_MS = 60000;
   const RETRY_MS = [400, 800, 1500, 2000];
+  const MOTION_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
 
   const MI = () => window.MotionInput || null;
   const curLocale = () => (typeof lang !== 'undefined' && lang === 'en' ? 'en' : 'zh');
@@ -84,6 +85,8 @@
     playingId: null,
     round: 0,
     stageReady: false,
+    stageKey: '',
+    recordedPlayKey: '',
     sandboxBridge: null,
     bigScreen: false,
     stuck: false,
@@ -336,6 +339,27 @@
         refreshMotionViewIfActive();
       }
     } catch { /* ignore */ }
+  }
+
+  async function recordMotionPlay(game) {
+    if (!game || game.isOwnerPreview || !MOTION_SLUG_RE.test(game.id)) return false;
+    const sessionKey = MZ.stageKey || `${game.id}:${MZ.round}:${curLocale()}`;
+    if (MZ.recordedPlayKey === sessionKey) return false;
+    MZ.recordedPlayKey = sessionKey;
+    try {
+      const r = await fetch('/motion-games/started/' + encodeURIComponent(game.id), {
+        headers: { 'X-Motion-Start': '1' },
+        cache: 'no-store',
+        credentials: 'omit',
+      });
+      if (!r.ok) return false;
+      MZ.counts = { ...(MZ.counts || {}), [game.id]: (playsOf(game.id) ?? 0) + 1 };
+      refreshMotionViewIfActive();
+      if (MZ.bigScreen) renderConsoleOverlay();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /* ==================== SVG & Markup Helpers ==================== */
@@ -1876,6 +1900,8 @@
     MZ.userFocused = true;
     MZ.playingId = game.id;
     MZ.stageReady = false;
+    MZ.stageKey = '';
+    MZ.recordedPlayKey = '';
     MZ.console.veil = true;
     MZ.console.stack = [{ name: 'home', on: gameItem(game.id), game: game.id }];
     MZ.engines.watcher?.reset();
@@ -2292,6 +2318,8 @@
     let stage = document.getElementById('motion-game-stage');
     if (!MZ.playingId) {
       detachSandboxBridge();
+      MZ.stageKey = '';
+      MZ.recordedPlayKey = '';
       if (stage) stage.remove();
       return;
     }
@@ -2314,6 +2342,8 @@
     const existingIframe = stage.querySelector('iframe');
     if (!existingIframe || existingIframe.dataset.gameKey !== wantKey) {
       detachSandboxBridge();
+      MZ.stageKey = wantKey;
+      MZ.recordedPlayKey = '';
       stage.innerHTML = '';
       const iframe = document.createElement('iframe');
       iframe.title = game.title[loc];
@@ -2332,7 +2362,9 @@
           lessonZhUrl: game.lessonZhUrl || '',
           lessonEnUrl: game.lessonEnUrl || '',
           trailerUrl: game.trailerUrl || '',
+          hostWindow: window,
           onExit: () => closeMotionGame(),
+          onRecordPlay: () => { void recordMotionPlay(game); },
           onReady: () => {
             MZ.stageReady = true;
             clearTimeout(MZ.console.veilTimer);
