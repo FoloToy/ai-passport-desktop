@@ -5,7 +5,7 @@
   #error OutputDir is required
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.10.16"
+  #define AppVersion "0.10.17"
 #endif
 #ifndef AppTitle
   #define AppTitle "AI Passport"
