@@ -688,3 +688,112 @@ func TestMotionOwnerPreviewRoutingValidationAndSessionCookie(t *testing.T) {
 		t.Fatalf("media queries = %#v, want [\"pt=ptok1\"]", mediaQueries)
 	}
 }
+
+func TestMotionStartedPlayBeaconProxy(t *testing.T) {
+	// 1. validateMotionPath allows /motion-games/started/<slug>.
+	reqValid := httptest.NewRequest("GET", "http://example.local/motion-games/started/star-catch", nil)
+	if got, ok := validateMotionPath(reqValid); !ok || got != "/motion-games/started/star-catch" {
+		t.Fatalf("validateMotionPath(/motion-games/started/star-catch) = (%q, %v), want (/motion-games/started/star-catch, true)", got, ok)
+	}
+
+	var mu sync.Mutex
+	type seenReq struct {
+		path        string
+		motionStart string
+		cookie      string
+	}
+	var seen []seenReq
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/session":
+			_, _ = w.Write([]byte(`{"csrfToken":"tok"}`))
+		case "/api/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "passport_session", Value: "sess_beacon_456", Path: "/"})
+			_, _ = w.Write([]byte(`{"user":{"id":42}}`))
+		case "/motion-games/started/star-catch":
+			mu.Lock()
+			seen = append(seen, seenReq{
+				path:        r.URL.Path,
+				motionStart: r.Header.Get("X-Motion-Start"),
+				cookie:      r.Header.Get("Cookie"),
+			})
+			mu.Unlock()
+			if r.Header.Get("X-Motion-Start") != "1" {
+				http.Error(w, "missing header", http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case "/motion-games/started/race":
+			mu.Lock()
+			seen = append(seen, seenReq{
+				path:        r.URL.Path,
+				motionStart: r.Header.Get("X-Motion-Start"),
+				cookie:      r.Header.Get("Cookie"),
+			})
+			mu.Unlock()
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	st, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sm := syncer.New(syncer.NewClient(upstream.URL, "test"))
+	r := device.Runner{List: func() ([]device.Candidate, error) { return nil, nil }}
+	s := New("test", st, sm, flasher.New(r), r)
+	acct, err := account.New(upstream.URL, "test", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Account = acct
+
+	// Sign in so s.Account holds a session cookie.
+	if _, err := acct.Do(context.Background(), "POST", "/api/auth/login", "", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. /motion-games/started/star-catch forwards X-Motion-Start: 1, omits Cookie, preserves 204, sets Cache-Control: no-store.
+	req := httptest.NewRequest("GET", "http://example.local/motion-games/started/star-catch", nil)
+	req.Header.Set("X-Motion-Start", "1")
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("started beacon status = %d, want 204 (body=%q)", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("started beacon Cache-Control = %q, want %q", cc, "no-store")
+	}
+
+	// 3. Even if upstream sets a cacheable Cache-Control on 200 OK, proxy enforces no-store and omits Cookie.
+	req2 := httptest.NewRequest("GET", "http://example.local/motion-games/started/race", nil)
+	req2.Header.Set("X-Motion-Start", "1")
+	rec2 := httptest.NewRecorder()
+	s.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK || rec2.Body.String() != `{"ok":true}` {
+		t.Fatalf("started beacon 200 status=%d body=%q", rec2.Code, rec2.Body.String())
+	}
+	if cc := rec2.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("started beacon 200 Cache-Control = %q, want %q", cc, "no-store")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 {
+		t.Fatalf("expected 2 upstream requests, got %d", len(seen))
+	}
+	for i, got := range seen {
+		if got.motionStart != "1" {
+			t.Errorf("req[%d] X-Motion-Start = %q, want %q", i, got.motionStart, "1")
+		}
+		if got.cookie != "" {
+			t.Errorf("req[%d] Cookie = %q, want empty (anonymous beacon)", i, got.cookie)
+		}
+	}
+}

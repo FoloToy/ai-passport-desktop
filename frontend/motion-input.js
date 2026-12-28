@@ -701,12 +701,16 @@ export function normalizeMotionCatalog(payload) {
       || (typeof item.author === 'string' && item.author.trim())
       || (typeof item.creatorName === 'string' && item.creatorName.trim())
       || 'Community';
+    const devAvatarUrl = (devObj && typeof devObj.avatarUrl === 'string' && devObj.avatarUrl.trim())
+      || (typeof item.authorAvatarUrl === 'string' && item.authorAvatarUrl.trim())
+      || (typeof item.avatarUrl === 'string' && item.avatarUrl.trim())
+      || '';
     const updatedAt = toSortableTimestamp(item.updatedAt ?? item.publishedAt ?? item.createdAt);
     const released = toSortableTimestamp(item.released ?? item.publishedAt ?? item.createdAt) || updatedAt;
     const playCountRaw = Number(item.playCount ?? item.plays);
     result.push({
       id,
-      developer: { name: devName, profiles: {} },
+      developer: devAvatarUrl ? { name: devName, profiles: {}, avatarUrl: devAvatarUrl } : { name: devName, profiles: {} },
       released,
       updatedAt,
       page: entryUrl,
