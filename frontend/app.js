@@ -1921,6 +1921,9 @@ const actions = {
       toast(t('region_switched'));
       await poll(true);
       if (typeof refreshMe === 'function') refreshMe();
+      if (typeof window.MotionZoneUI === 'object' && window.MotionZoneUI && typeof window.MotionZoneUI.refreshCatalog === 'function') {
+        window.MotionZoneUI.refreshCatalog();
+      }
     } catch (e) { showError(e); }
   },
   'check-app-update': () => checkAppUpdate(false),

@@ -518,3 +518,208 @@ test('Authoritative motion catalog, PassportGame v2 raw bridge (0xFB + milli-g),
   assert.match(consoleHtml, /菜单/);
   assert.doesNotMatch(consoleHtml, /\bstyle="/);
 });
+
+test('Owner preview normalization, sorting, newestGameId exclusion, amber badges (Hall + Big Screen), and sign-out refresh', async () => {
+  // 1. normalizeMotionCatalog preserves isOwnerPreview, reviewStatus, and signed preview URLs
+  const payload = {
+    authoritative: true,
+    games: [
+      {
+        id: 'pub-old',
+        isOfficial: true,
+        sortOrder: 50,
+        updatedAt: '2026-12-20T00:00:00Z',
+        entryUrl: '/api/motion-games/play/pub-old/1/index.html',
+        coverUrl: '/api/motion-games/play/pub-old/1/cover.png',
+        title: { zh: '正式旧游', en: 'Published Old' },
+      },
+      {
+        id: 'pub-new',
+        isOfficial: false,
+        sortOrder: 40,
+        updatedAt: '2026-12-27T00:00:00Z',
+        entryUrl: '/api/motion-games/play/pub-new/2/index.html',
+        coverUrl: '/api/motion-games/play/pub-new/2/cover.png',
+        title: { zh: '正式新游', en: 'Published New' },
+      },
+      {
+        id: 'draft-pending',
+        isOfficial: false,
+        isOwnerPreview: true,
+        reviewStatus: 'pending',
+        sortOrder: 1,
+        updatedAt: '2026-12-28T12:00:00Z',
+        entryUrl: '/api/motion-games/preview/ptok/draft-pending/9/index.html',
+        coverUrl: '/api/motion-games/preview/ptok/draft-pending/9/cover.png',
+        title: { zh: '我的待审游戏', en: 'My Pending Game' },
+      },
+      {
+        id: 'draft-update',
+        isOfficial: false,
+        isOwnerPreview: true,
+        reviewStatus: 'needs_update',
+        sortOrder: 0,
+        updatedAt: '2026-12-28T11:00:00Z',
+        entryUrl: '/api/motion-games/preview/ptok/draft-update/4/index.html',
+        coverUrl: '/api/motion-games/preview/ptok/draft-update/4/cover.png',
+        title: { zh: '需改游戏', en: 'Needs Update Game' },
+      },
+      {
+        id: 'draft-rejected',
+        isOfficial: false,
+        isOwnerPreview: true,
+        reviewStatus: 'rejected',
+        sortOrder: 0,
+        updatedAt: '2026-12-28T10:00:00Z',
+        entryUrl: '/api/motion-games/preview/ptok/draft-rejected/3/index.html',
+        coverUrl: '/api/motion-games/preview/ptok/draft-rejected/3/cover.png',
+        title: { zh: '被拒游戏', en: 'Rejected Game' },
+      },
+    ],
+  };
+
+  const parsed = MI.normalizeMotionCatalog(payload);
+  assert.equal(parsed.authoritative, true);
+  assert.equal(parsed.games.length, 5);
+  const pending = parsed.games.find((g) => g.id === 'draft-pending');
+  assert.equal(pending.isOwnerPreview, true);
+  assert.equal(pending.reviewStatus, 'pending');
+  assert.equal(MI.motionGameUrl(pending, 'zh'), '/api/motion-games/preview/ptok/draft-pending/9/index.html?lang=zh-CN');
+  assert.equal(MI.motionGameArt(pending, 'zh'), '/api/motion-games/preview/ptok/draft-pending/9/cover.png');
+  assert.equal(parsed.games.find((g) => g.id === 'pub-new').isOwnerPreview, false);
+
+  // 2. Mount MotionZoneUI with a simulated signed-in account and test Hall + Big Screen rendering & sign-out refresh
+  const zoneSource = fs.readFileSync(new URL('../motion-zone.js', import.meta.url), 'utf8');
+  const cssSource = fs.readFileSync(new URL('../motion.css', import.meta.url), 'utf8');
+
+  // Verify crisp amber badge contrast (#b45309 bg + #ffffff text) in CSS
+  assert.match(cssSource, /\.mh \.mz-preview-badge[\s\S]*?background:\s*#b45309;[\s\S]*?color:\s*#ffffff;/);
+  assert.match(cssSource, /\.mh-tile > b\.is-preview[\s\S]*?background:\s*#b45309;[\s\S]*?color:\s*#ffffff;/);
+  assert.match(cssSource, /\.mc \.mc-preview-badge[\s\S]*?background:\s*#b45309;[\s\S]*?color:\s*#ffffff;/);
+  assert.match(cssSource, /\.mc-badge\.is-preview[\s\S]*?background:\s*#b45309;[\s\S]*?color:\s*#ffffff;/);
+
+  let consoleHtml = '';
+  let appHtml = '';
+  let apiCalls = 0;
+  let signedIn = true;
+  const makeEl = (id) => ({
+    id,
+    dataset: {},
+    style: { setProperty() {} },
+    classList: { toggle() {}, add() {}, remove() {} },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    set innerHTML(v) {
+      if (id === 'motion-console-root') consoleHtml = v;
+      if (id === 'app') appHtml = v;
+    },
+    get innerHTML() { return id === 'motion-console-root' ? consoleHtml : id === 'app' ? appHtml : ''; },
+    remove() {},
+    appendChild() {},
+    addEventListener() {},
+  });
+  const consoleRoot = makeEl('motion-console-root');
+  const appRoot = makeEl('app');
+  const doc = {
+    documentElement: {},
+    body: { classList: { add() {}, remove() {} }, appendChild() {} },
+    fullscreenEnabled: false,
+    fullscreenElement: null,
+    getElementById: (id) => (id === 'motion-console-root' ? consoleRoot : id === 'app' ? appRoot : null),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: (t) => makeEl(t),
+  };
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 860,
+    MotionInput: MI,
+    PB: { bridge: { scan: async () => {}, stopScan: async () => {}, devices: async () => ({ scanning: false, devices: [] }) } },
+    addEventListener() {},
+    dispatchEvent() {},
+    matchMedia: () => ({ matches: true }),
+    getComputedStyle: () => ({ paddingLeft: '0' }),
+  };
+  const ctx = vm.createContext({
+    window: win,
+    document: doc,
+    location: { hash: '#/motion' },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: {},
+    EventTarget,
+    Event,
+    DOMException,
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    queueMicrotask: () => {},
+    lang: 'zh',
+    esc: (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    S: { server: { ble: true, origin: 'https://ai-passport.folotoy.cn' } },
+    C: { user: { id: 42, name: 'Creator' } },
+    parseRoute: () => ({ name: 'motion', game: '' }),
+    api: async () => {
+      apiCalls++;
+      return signedIn
+        ? payload
+        : { authoritative: true, games: payload.games.filter((g) => !g.isOwnerPreview) };
+    },
+    fetch: async () => ({ ok: false }),
+    console,
+  });
+
+  vm.runInContext(zoneSource, ctx);
+  const ui = win.MotionZoneUI;
+  await ui.fetchCatalog();
+
+  // Recent sort puts owner-preview games first (despite lower sortOrder); newestGameId excludes them
+  const ordered = ui.orderedGames();
+  assert.deepEqual(
+    ordered.map((g) => g.id),
+    ['draft-pending', 'draft-update', 'draft-rejected', 'pub-old', 'pub-new'],
+  );
+  assert.equal(ui.newestGameId(), 'pub-new');
+
+  // Hall (zh): hero, shelf tiles, and game list cards all render amber preview badges with zero inline styles
+  const hallZh = ui.render({ name: 'motion', game: '' });
+  assert.match(hallZh, /class="mh-preview-row"><span class="mz-preview-badge">待审核 · 仅自己可见<\/span>/);
+  assert.match(hallZh, /<b class="is-preview">待审核 · 仅自己可见<\/b>/);
+  assert.match(hallZh, /<b class="is-preview">需修改 · 仅自己可见<\/b>/);
+  assert.match(hallZh, /<b class="is-preview">未通过 · 仅自己可见<\/b>/);
+  assert.match(hallZh, /class="mh-entry-preview"><span class="mz-preview-badge">待审核 · 仅自己可见<\/span>/);
+  assert.doesNotMatch(hallZh, /\bstyle="/, 'Motion Hall HTML must stay CSP-compliant with zero inline styles');
+
+  // Big Screen Console (zh): hero and shelf tiles render amber preview badges with zero inline styles
+  ui.enterBigScreen(false);
+  assert.match(consoleHtml, /class="mc-preview-row"><span class="mc-preview-badge">待审核 · 仅自己可见<\/span>/);
+  assert.match(consoleHtml, /class="mc-badge is-preview">待审核 · 仅自己可见<\/span>/);
+  assert.match(consoleHtml, /class="mc-badge is-preview">需修改 · 仅自己可见<\/span>/);
+  assert.match(consoleHtml, /class="mc-badge is-preview">未通过 · 仅自己可见<\/span>/);
+  assert.doesNotMatch(consoleHtml, /\bstyle="/, 'Big Screen Console HTML must stay CSP-compliant with zero inline styles');
+
+  // English locale renders Pending / Needs update / Rejected + Only visible to you
+  ctx.lang = 'en';
+  const hallEn = ui.render({ name: 'motion', game: '' });
+  assert.match(hallEn, /Pending · Only visible to you/);
+  assert.match(hallEn, /Needs update · Only visible to you/);
+  assert.match(hallEn, /Rejected · Only visible to you/);
+
+  ui.exitBigScreen();
+  ctx.lang = 'zh';
+
+  // Sign out immediately strips owner-preview games and refreshes catalog without stale items
+  signedIn = false;
+  ctx.C.user = null;
+  const callsBefore = apiCalls;
+  ui.refreshCatalog({ signedOut: true });
+  assert.equal(ui.state.games.some((g) => g.isOwnerPreview), false, 'sign-out must immediately drop stale owner-preview items');
+  assert.equal(ui.state.focusId, 'pub-old');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(apiCalls, callsBefore + 1, 'refreshCatalog must refetch /api/motion-games on active Motion tab');
+  assert.equal(ui.state.games.some((g) => g.isOwnerPreview), false);
+});

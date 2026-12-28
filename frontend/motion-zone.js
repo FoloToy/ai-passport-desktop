@@ -71,12 +71,15 @@
   const MZ = {
     catalogLoaded: false,
     catalogFetching: false,
+    catalogRefetchNeeded: false,
+    catalogAccountKey: '',
     authoritativeCatalog: false,
     playsLoaded: false,
     games: [],
     counts: null,
     popular: false,
     focusId: 'race',
+    userFocused: false,
     detailId: '',
     playingId: null,
     round: 0,
@@ -185,9 +188,33 @@
 
   /* ==================== Catalog & Ordering ==================== */
 
+  function currentAccountKey() {
+    const origin = (typeof S !== 'undefined' && S && S.server && S.server.origin) || '';
+    const hasC = typeof C !== 'undefined' && C !== null;
+    const uid = !hasC
+      ? 'anon'
+      : C.user === undefined
+        ? 'unknown'
+        : C.user
+          ? String(C.user.id ?? C.user.email ?? C.user.maskedPhone ?? 'signed-in')
+          : 'anon';
+    return `${origin}|${uid}`;
+  }
+
+  function ownerPreviewText(game, loc, t) {
+    if (!game || !game.isOwnerPreview) return '';
+    const mi = MI();
+    const status = (mi && typeof mi.ownerPreviewStatusLabel === 'function')
+      ? mi.ownerPreviewStatusLabel(game, loc)
+      : ((t.reviewStatus && (t.reviewStatus[game.reviewStatus] || t.reviewStatus.pending)) || (loc === 'en' ? 'Pending' : '待审核'));
+    const vis = (t && t.ownerPreview) || (loc === 'en' ? 'Only visible to you' : '仅自己可见');
+    return `${status} · ${vis}`;
+  }
+
   function newestGameId() {
-    if (!MZ.games.length) return '';
-    return MZ.games.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0]?.id || '';
+    const published = MZ.games.filter((g) => !g.isOwnerPreview);
+    if (!published.length) return '';
+    return published.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0]?.id || '';
   }
 
   function playsOf(id) {
@@ -201,10 +228,11 @@
     if (MZ.popular) {
       return list.sort((a, b) => (playsOf(b.id) ?? -1) - (playsOf(a.id) ?? -1) || (b.updatedAt || 0) - (a.updatedAt || 0));
     }
+    const previewCmp = (a, b) => Number(Boolean(b.isOwnerPreview)) - Number(Boolean(a.isOwnerPreview));
     if (MZ.authoritativeCatalog) {
-      return list.sort((a, b) => (b.sortOrder || 0) - (a.sortOrder || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+      return list.sort((a, b) => previewCmp(a, b) || (b.sortOrder || 0) - (a.sortOrder || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
     }
-    return list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return list.sort((a, b) => previewCmp(a, b) || (b.updatedAt || 0) - (a.updatedAt || 0));
   }
 
   function gameById(id) {
@@ -222,9 +250,52 @@
     return (!game.isPackaged && mi.stillFor(game.id)) || mi.motionGameArt(game, curLocale());
   }
 
+  function syncFocusToGames(preferFirst = false) {
+    const ordered = orderedGames();
+    if (preferFirst || !MZ.games.some((g) => g.id === MZ.focusId)) {
+      MZ.focusId = ordered[0]?.id || '';
+      if (MZ.console.stack[0]?.name === 'home') {
+        MZ.console.stack[0] = { name: 'home', on: MZ.focusId ? gameItem(MZ.focusId) : 'pads', game: MZ.focusId };
+      }
+    }
+  }
+
+  function refreshMotionCatalog(options = {}) {
+    const signedOut = Boolean(options && options.signedOut) || (typeof C !== 'undefined' && C && C.user === null);
+    if (signedOut && MZ.games.some((g) => g.isOwnerPreview)) {
+      MZ.games = MZ.games.filter((g) => !g.isOwnerPreview);
+      if (!MZ.games.length && MI()) {
+        MZ.authoritativeCatalog = false;
+        MZ.games = MI().officialMotionGames.slice();
+      }
+      if (MZ.detailId && !MZ.games.some((g) => g.id === MZ.detailId)) {
+        MZ.detailId = '';
+      }
+      syncFocusToGames(false);
+    }
+    MZ.catalogLoaded = false;
+    MZ.catalogAccountKey = '';
+    if (MZ.catalogFetching) {
+      MZ.catalogRefetchNeeded = true;
+      refreshMotionUI();
+      return;
+    }
+    const onMotion = (typeof parseRoute === 'function' && parseRoute().name === 'motion') || MZ.bigScreen;
+    if (onMotion) {
+      refreshMotionUI();
+      void fetchMotionCatalog();
+    }
+  }
+
   async function fetchMotionCatalog() {
-    if (MZ.catalogFetching || !ensureEngines()) return;
+    if (!ensureEngines()) return;
+    if (MZ.catalogFetching) {
+      MZ.catalogRefetchNeeded = true;
+      return;
+    }
     MZ.catalogFetching = true;
+    MZ.catalogRefetchNeeded = false;
+    const reqAccountKey = currentAccountKey();
     const mi = MI();
     try {
       const data = await api('motion-games', undefined, 12000);
@@ -236,12 +307,8 @@
         MZ.authoritativeCatalog = false;
         MZ.games = [...mi.officialMotionGames, ...parsed.games];
       }
-      if (!MZ.games.some((g) => g.id === MZ.focusId)) {
-        MZ.focusId = orderedGames()[0]?.id || '';
-        if (MZ.console.stack[0]?.name === 'home') {
-          MZ.console.stack[0] = { name: 'home', on: MZ.focusId ? gameItem(MZ.focusId) : 'pads', game: MZ.focusId };
-        }
-      }
+      syncFocusToGames(!MZ.userFocused);
+      MZ.catalogAccountKey = reqAccountKey;
       MZ.catalogLoaded = true;
       refreshMotionViewIfActive();
       if (MZ.bigScreen) renderConsoleOverlay();
@@ -249,6 +316,11 @@
       /* Offline or upstream unavailable: keep built-in officialMotionGames */
     } finally {
       MZ.catalogFetching = false;
+      if (MZ.catalogRefetchNeeded || (MZ.catalogLoaded && currentAccountKey() !== reqAccountKey)) {
+        MZ.catalogRefetchNeeded = false;
+        MZ.catalogLoaded = false;
+        void fetchMotionCatalog();
+      }
     }
   }
 
@@ -1054,7 +1126,10 @@
     MZ.console.dropSure = null;
     const nextTop = { ...top, on: id, ...(id.startsWith('game:') ? { game: id.slice(5) } : {}) };
     MZ.console.stack = [...views.slice(0, -1), nextTop];
-    if (id.startsWith('game:')) MZ.focusId = id.slice(5);
+    if (id.startsWith('game:')) {
+      MZ.focusId = id.slice(5);
+      MZ.userFocused = true;
+    }
     if (!quiet) MZ.engines.sound?.move(list.indexOf(id), SYSTEM_ITEMS.includes(id) && top.name === 'home');
     paintPadLcd();
     updateConsoleSelectionInPlace() || renderConsoleOverlay();
@@ -1798,6 +1873,7 @@
     if (fromHub) MZ.console.gripShown.add(game.id);
 
     MZ.focusId = game.id;
+    MZ.userFocused = true;
     MZ.playingId = game.id;
     MZ.stageReady = false;
     MZ.console.veil = true;
@@ -1935,7 +2011,9 @@
     const facts = [game.grip[loc], ...(game.tags[loc] || []), ...(plays ? [t.plays(plays)] : [])]
       .flatMap((text) => String(text).split(' · '))
       .filter(Boolean);
-    return `<h1${len ? ` data-length="${len}"` : ''}>${esc(game.title[loc])}</h1>`
+    const preview = ownerPreviewText(game, loc, t);
+    return `${preview ? `<p class="mh-preview-row"><span class="mz-preview-badge">${esc(preview)}</span></p>` : ''}`
+      + `<h1${len ? ` data-length="${len}"` : ''}>${esc(game.title[loc])}</h1>`
       + `<p class="mc-meta">${facts.map((f) => `<span>${esc(f.charAt(0).toUpperCase() + f.slice(1))}</span>`).join('')}</p>`;
   }
 
@@ -1961,7 +2039,11 @@
     if (!mi) {
       return '<div class="center-page"><div class="searching"><span class="spinner"></span>Loading…</div></div>';
     }
-    if (!MZ.catalogLoaded && !MZ.catalogFetching) queueMicrotask(fetchMotionCatalog);
+    const acctKey = currentAccountKey();
+    if ((!MZ.catalogLoaded || (MZ.catalogAccountKey && MZ.catalogAccountKey !== acctKey)) && !MZ.catalogFetching) {
+      MZ.catalogLoaded = false;
+      queueMicrotask(fetchMotionCatalog);
+    }
     if (!MZ.playsLoaded) queueMicrotask(fetchMotionPlays);
 
     const loc = curLocale();
@@ -2018,11 +2100,12 @@
         <div class="mh-rowbox">
           <div class="mh-row" id="mh-tile-row" role="group" aria-label="${esc(t.row)}">
             ${games.map((g) => {
-              const badge = g.id === newest ? t.newest : g.isCommunity ? t.community : '';
+              const preview = ownerPreviewText(g, loc, t);
+              const badge = preview || (g.id === newest ? t.newest : g.isCommunity ? t.community : '');
               const label = mi.guideFor(g.id)?.short[loc] || g.title[loc];
               const art = artOf(g);
               return `<button type="button" class="mh-tile" data-game="${esc(g.id)}" data-mz-tile="${esc(g.id)}" aria-current="${g.id === shown.id ? 'true' : 'false'}" data-bg="${esc(art)}">`
-                + `${badge ? `<b>${esc(badge)}</b>` : ''}<span>${esc(label)}</span></button>`;
+                + `${badge ? `<b${preview ? ' class="is-preview"' : ''}>${esc(badge)}</b>` : ''}<span>${esc(label)}</span></button>`;
             }).join('')}
           </div>
           <button type="button" class="mh-arrow is-prev" data-mz-row-slide="-1" aria-label="${esc(t.prev)}">${chevronSvg(true)}</button>
@@ -2080,9 +2163,10 @@
           </div>
           <dl>${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
         </section>
-        ${others.length ? `<section class="mh-section"><header><h2>${esc(t.others)}</h2></header><div class="mh-strip">${others.map((g) => (
-          `<button type="button" class="mh-card" data-mz-visit="${esc(g.id)}"><span class="mh-pic" data-bg="${esc(artOf(g))}"></span><strong>${esc(g.title[loc])}</strong><em>${esc(briefOf(g, loc))}</em></button>`
-        )).join('')}</div></section>` : ''}`;
+        ${others.length ? `<section class="mh-section"><header><h2>${esc(t.others)}</h2></header><div class="mh-strip">${others.map((g) => {
+          const preview = ownerPreviewText(g, loc, t);
+          return `<button type="button" class="mh-card" data-mz-visit="${esc(g.id)}"><span class="mh-pic" data-bg="${esc(artOf(g))}">${preview ? `<b class="is-preview">${esc(preview)}</b>` : ''}</span><strong>${esc(g.title[loc])}</strong><em>${esc(briefOf(g, loc))}</em></button>`;
+        }).join('')}</div></section>` : ''}`;
     } else {
       belowHtml = `
         <section class="mh-section" aria-labelledby="motion-zone-games-title">
@@ -2097,9 +2181,11 @@
             ${games.map((g) => {
               const p = playsOf(g.id);
               const meta = [briefOf(g, loc), ...(p !== undefined ? [t.plays(p)] : [])].filter(Boolean).join(' · ');
+              const preview = ownerPreviewText(g, loc, t);
               return `<article class="mh-entry" data-game="${esc(g.id)}">
                 <button type="button" class="mh-entry-pic" tabindex="-1" aria-hidden="true" data-bg="${esc(artOf(g))}" data-mz-visit="${esc(g.id)}"></button>
                 <div>
+                  ${preview ? `<div class="mh-entry-preview"><span class="mz-preview-badge">${esc(preview)}</span></div>` : ''}
                   <h3>${esc(g.title[loc])}</h3>
                   <p>${esc(g.description[loc])}</p>
                   <div class="mh-entry-meta">
@@ -2169,6 +2255,7 @@
     const game = gameById(gameId);
     if (!game) return false;
     MZ.focusId = game.id;
+    MZ.userFocused = true;
     const loc = curLocale();
     const t = mi.hallCopy[loc];
     const words = document.getElementById('mh-hero-words');
@@ -2481,7 +2568,9 @@
       </div>
     </footer>`;
 
-    const titleBlockHtml = !playing && game ? `<div class="mc-title" id="mc-title-block">
+    const heroPreview = !playing && game ? ownerPreviewText(game, loc, t) : '';
+    const titleBlockHtml = !playing && game ? `<div class="mc-title" id="mc-title-block" data-game="${esc(game.id)}">
+      ${heroPreview ? `<p class="mc-preview-row"><span class="mc-preview-badge">${esc(heroPreview)}</span></p>` : ''}
       <h1${mi.titleLength(game.title[loc]) ? ` data-length="${mi.titleLength(game.title[loc])}"` : ''}>${esc(game.title[loc])}</h1>
       <p class="mc-meta">${[game.grip[loc], ...(game.tags[loc] || []), ...(count && view.name !== 'hub' ? [t.plays(count)] : [])].flatMap((x) => String(x).split(' · ')).filter(Boolean).map((x) => `<span>${esc(x.charAt(0).toUpperCase() + x.slice(1))}</span>`).join('')}</p>
       <p class="mc-text">${esc(mi.guideFor(game.id)?.pitch[loc] || game.description[loc])}</p>
@@ -2505,7 +2594,14 @@
           ${games.map((entry, slot) => {
             const art = artOf(entry);
             const selected = slot === gameSlot;
-            const badge = entry.id === newest ? `<span class="mc-badge">${esc(t.newest)}</span>` : entry.isCommunity ? `<span class="mc-badge is-quiet">${esc(t.community)}</span>` : '';
+            const preview = ownerPreviewText(entry, loc, t);
+            const badge = preview
+              ? `<span class="mc-badge is-preview">${esc(preview)}</span>`
+              : entry.id === newest
+                ? `<span class="mc-badge">${esc(t.newest)}</span>`
+                : entry.isCommunity
+                  ? `<span class="mc-badge is-quiet">${esc(t.community)}</span>`
+                  : '';
             return `<button type="button" role="option" aria-selected="${selected ? 'true' : 'false'}" aria-label="${esc(entry.title[loc])}" class="mc-tile" data-game="${esc(entry.id)}" tabindex="-1" data-item="${esc(gameItem(entry.id))}" data-mc-tile="${esc(entry.id)}"${onShelf && selected ? ' data-on=""' : ''}>`
               + `<span class="mc-tile-art" data-bg="${esc(art)}"></span>`
               + `<span class="mc-tile-name">${esc(mi.guideFor(entry.id)?.short[loc] || entry.title[loc])}</span>${badge}</button>`;
@@ -2584,7 +2680,9 @@
       const count = playsOf(game.id);
       if (titleEl && titleEl.dataset.game !== game.id) {
         titleEl.dataset.game = game.id;
-        titleEl.innerHTML = `<h1${mi.titleLength(game.title[loc]) ? ` data-length="${mi.titleLength(game.title[loc])}"` : ''}>${esc(game.title[loc])}</h1>`
+        const preview = ownerPreviewText(game, loc, t);
+        titleEl.innerHTML = `${preview ? `<p class="mc-preview-row"><span class="mc-preview-badge">${esc(preview)}</span></p>` : ''}`
+          + `<h1${mi.titleLength(game.title[loc]) ? ` data-length="${mi.titleLength(game.title[loc])}"` : ''}>${esc(game.title[loc])}</h1>`
           + `<p class="mc-meta">${[game.grip[loc], ...(game.tags[loc] || []), ...(count ? [t.plays(count)] : [])].flatMap((x) => String(x).split(' · ')).filter(Boolean).map((x) => `<span>${esc(x.charAt(0).toUpperCase() + x.slice(1))}</span>`).join('')}</p>`
           + `<p class="mc-text">${esc(mi.guideFor(game.id)?.pitch[loc] || game.description[loc])}</p>`;
       }
@@ -2887,6 +2985,11 @@
     render: renderMotionZone,
     afterRender: motionAfterRender,
     cleanup: motionCleanupOnLeave,
+    refreshCatalog: refreshMotionCatalog,
+    resetCatalog: refreshMotionCatalog,
+    fetchCatalog: fetchMotionCatalog,
+    orderedGames,
+    newestGameId,
     enterBigScreen,
     exitBigScreen,
     play: playMotionGame,

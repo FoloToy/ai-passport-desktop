@@ -550,3 +550,141 @@ func TestMotionGamesAPIAndAssetProxy(t *testing.T) {
 		t.Fatalf("unexpected main shell CSP: %s", mainCSP)
 	}
 }
+
+func TestMotionOwnerPreviewRoutingValidationAndSessionCookie(t *testing.T) {
+	// 1. validateMotionPath accepts /api/motion-games/preview/* and rejects traversal / empty prefix.
+	for _, good := range []string{
+		"/api/motion-games/preview/tok_abc/my-game/7/index.html",
+		"/api/motion-games/preview/tok_abc/my-game/7/cover.webp",
+	} {
+		req := httptest.NewRequest("GET", "http://example.local"+good, nil)
+		got, ok := validateMotionPath(req)
+		if !ok || got != good {
+			t.Fatalf("validateMotionPath(%q) = (%q, %v), want (%q, true)", good, got, ok, good)
+		}
+	}
+	for _, bad := range []string{
+		"/api/motion-games/preview/",
+		"/api/motion-games/preview/../secret",
+		"/api/motion-games/preview/tok/slug/../../etc/passwd",
+		"/api/motion-games/preview/%2e%2e/secret",
+		"/api/motion-games/preview/tok\\evil",
+	} {
+		req := httptest.NewRequest("GET", "http://example.local"+bad, nil)
+		if _, ok := validateMotionPath(req); ok {
+			t.Errorf("validateMotionPath(%q) should reject traversal/invalid path", bad)
+		}
+	}
+
+	// 2. Upstream verifies Cookie forwarding for both /api/motion-games and preview/media assets.
+	var mu sync.Mutex
+	var apiCookies []string
+	var assetCookies []string
+	var mediaQueries []string
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/session":
+			_, _ = w.Write([]byte(`{"csrfToken":"tok"}`))
+		case "/api/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "passport_session", Value: "sess_owner_123", Path: "/"})
+			_, _ = w.Write([]byte(`{"user":{"id":42}}`))
+		case "/api/motion-games":
+			mu.Lock()
+			apiCookies = append(apiCookies, r.Header.Get("Cookie"))
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.Header.Get("Cookie"), "passport_session=sess_owner_123") {
+				_, _ = w.Write([]byte(`{"authoritative":true,"games":[{"id":"draft-game","slug":"draft-game","isOwnerPreview":true,"reviewStatus":"pending","entryUrl":"/api/motion-games/preview/ptok1/draft-game/9/index.html","coverUrl":"/api/motion-games/preview/ptok1/draft-game/9/cover.png"}]}`))
+			} else {
+				_, _ = w.Write([]byte(`{"authoritative":true,"games":[]}`))
+			}
+		case "/api/motion-games/preview/ptok1/draft-game/9/index.html":
+			mu.Lock()
+			assetCookies = append(assetCookies, r.Header.Get("Cookie"))
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Frame-Options", "DENY")
+			_, _ = w.Write([]byte(`<!doctype html><html><head><title>Draft</title></head><body><h1>Preview</h1></body></html>`))
+		case "/api/motion-games/media/draft-game/9/lesson-zh":
+			mu.Lock()
+			assetCookies = append(assetCookies, r.Header.Get("Cookie"))
+			mediaQueries = append(mediaQueries, r.URL.RawQuery)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write([]byte("PREVIEWMP4"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	st, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sm := syncer.New(syncer.NewClient(upstream.URL, "test"))
+	r := device.Runner{List: func() ([]device.Candidate, error) { return nil, nil }}
+	s := New("test", st, sm, flasher.New(r), r)
+	acct, err := account.New(upstream.URL, "test", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Account = acct
+
+	// Anonymous request sends no Cookie header.
+	wAnon := do(s, "GET", "/api/motion-games", s.Token, "")
+	if wAnon.Code != http.StatusOK || strings.Contains(wAnon.Body.String(), "draft-game") {
+		t.Fatalf("anonymous /api/motion-games: %d %s", wAnon.Code, wAnon.Body.String())
+	}
+
+	// Sign in -> /api/motion-games forwards Cookie: passport_session=sess_owner_123.
+	if _, err := acct.Do(context.Background(), "POST", "/api/auth/login", "", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	wSigned := do(s, "GET", "/api/motion-games", s.Token, "")
+	if wSigned.Code != http.StatusOK || !strings.Contains(wSigned.Body.String(), `"isOwnerPreview":true`) {
+		t.Fatalf("signed-in /api/motion-games: %d %s", wSigned.Code, wSigned.Body.String())
+	}
+
+	// Preview HTML under /api/motion-games/preview/* routes to serveMotionAsset without X-Plays-Token,
+	// forwards session cookie, stays free of legacy polyfill, strips X-Frame-Options, and disables caching.
+	wPrev := do(s, "GET", "/api/motion-games/preview/ptok1/draft-game/9/index.html?lang=zh-CN", "", "")
+	if wPrev.Code != http.StatusOK {
+		t.Fatalf("preview html proxy failed: %d %s", wPrev.Code, wPrev.Body.String())
+	}
+	if strings.Contains(wPrev.Body.String(), "/motion-pad-polyfill.js") {
+		t.Fatalf("preview html must not inject legacy polyfill: %s", wPrev.Body.String())
+	}
+	if xfo := wPrev.Header().Get("X-Frame-Options"); xfo != "" {
+		t.Fatalf("X-Frame-Options should be cleared on preview html, got %q", xfo)
+	}
+	if cc := wPrev.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Fatalf("preview html Cache-Control should include no-store, got %q", cc)
+	}
+
+	// Signed media URL preserves ?pt=... query and forwards session cookie.
+	wPrevMedia := do(s, "GET", "/api/motion-games/media/draft-game/9/lesson-zh?pt=ptok1", "", "")
+	if wPrevMedia.Code != http.StatusOK || wPrevMedia.Body.String() != "PREVIEWMP4" {
+		t.Fatalf("preview media proxy failed: %d %q", wPrevMedia.Code, wPrevMedia.Body.String())
+	}
+
+	// Sign out -> Cookie is no longer sent.
+	acct.SignOut()
+	wAfterOut := do(s, "GET", "/api/motion-games", s.Token, "")
+	if wAfterOut.Code != http.StatusOK || strings.Contains(wAfterOut.Body.String(), "draft-game") {
+		t.Fatalf("post-signout /api/motion-games: %d %s", wAfterOut.Code, wAfterOut.Body.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(apiCookies) != 3 || apiCookies[0] != "" || apiCookies[1] != "passport_session=sess_owner_123" || apiCookies[2] != "" {
+		t.Fatalf("api Cookies = %#v, want [\"\", \"passport_session=sess_owner_123\", \"\"]", apiCookies)
+	}
+	if len(assetCookies) != 2 || assetCookies[0] != "passport_session=sess_owner_123" || assetCookies[1] != "passport_session=sess_owner_123" {
+		t.Fatalf("asset Cookies = %#v", assetCookies)
+	}
+	if len(mediaQueries) != 1 || mediaQueries[0] != "pt=ptok1" {
+		t.Fatalf("media queries = %#v, want [\"pt=ptok1\"]", mediaQueries)
+	}
+}

@@ -64,12 +64,22 @@ class CommunityError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
+function notifyMotionAccountChanged(signedOut = false) {
+  if (typeof window.MotionZoneUI === 'object' && window.MotionZoneUI && typeof window.MotionZoneUI.refreshCatalog === 'function') {
+    window.MotionZoneUI.refreshCatalog({ signedOut });
+  }
+}
+
 /** One request to the community site through the desktop app. */
 async function cm(method, path, body, query = '') {
   const r = await api('community', { method, path, query, body: body === undefined ? null : body });
   const d = r.data || {};
   if (r.status >= 400) {
-    if (r.status === 401) C.user = null;
+    if (r.status === 401) {
+      const wasSignedIn = Boolean(C.user);
+      C.user = null;
+      if (wasSignedIn) notifyMotionAccountChanged(true);
+    }
     const detail = d.detail || d.error || d.message;
     throw new CommunityError(typeof detail === 'string' ? detail : (r.status === 429 ? t('err_rate_limited') : t('err_other')), r.status);
   }
@@ -78,13 +88,19 @@ async function cm(method, path, body, query = '') {
 
 const siteUrl = u => (!u ? '' : /^https?:\/\//.test(u) ? u : (S.server.origin || '') + u);
 const userName = u => (u && (u.name || u.email || u.maskedPhone)) || '';
+const userIdentityKey = u => (u === undefined ? 'unknown' : u ? String(u.id ?? u.email ?? u.maskedPhone ?? 'signed-in') : 'anon');
 
 async function refreshMe() {
+  const prevKey = userIdentityKey(C.user);
   try {
     const d = await cm('GET', '/api/me');
     C.user = d.user || null;
   } catch (e) {
     if (C.user === undefined) C.user = null;
+  }
+  const nextKey = userIdentityKey(C.user);
+  if (prevKey !== nextKey && !(prevKey === 'unknown' && nextKey === 'anon')) {
+    notifyMotionAccountChanged(nextKey === 'anon');
   }
   renderTopRight();
   if (parseRoute().name === 'me') render();
@@ -256,6 +272,7 @@ async function doLogin() {
     const r = await cm('POST', '/api/auth/code-login', { ...target, channel: d.channel, verification_code: code, terms_accepted: true, locale: lang === 'en' ? 'en' : 'zh' });
     C.user = r.user || C.user;
     await refreshMe();
+    notifyMotionAccountChanged(false);
     C.dlg = { channel: d.channel, iso: d.iso, busy: false, error: '', form: {}, cooldown: 0, picker: false, search: '' };
     S.modal = null;
     renderModal();
@@ -270,6 +287,7 @@ async function doLogin() {
 async function signOut() {
   try { await cm('POST', '/api/auth/logout', {}); } catch { /* signed out locally anyway */ }
   C.user = null; C.eng = {}; C.me.items = null; C.unread = undefined;
+  notifyMotionAccountChanged(true);
   toast(t('signed_out'));
   render();
 }
