@@ -672,6 +672,11 @@ export function normalizeMotionCatalog(payload) {
     seen.add(id);
 
     const isOfficial = item.isOfficial === true;
+    const isOwnerPreview = item.isOwnerPreview === true;
+    const reviewStatusRaw = typeof item.reviewStatus === 'string' ? item.reviewStatus.trim().toLowerCase() : '';
+    const reviewStatus = (reviewStatusRaw === 'pending' || reviewStatusRaw === 'needs_update' || reviewStatusRaw === 'rejected' || reviewStatusRaw === 'approved')
+      ? reviewStatusRaw
+      : (isOwnerPreview ? 'pending' : '');
     const sortOrderRaw = Number(item.sortOrder);
     const coverUrl = typeof item.coverUrl === 'string' ? item.coverUrl.trim() : '';
     const coverEnUrl = typeof item.coverEnUrl === 'string' ? item.coverEnUrl.trim() : '';
@@ -715,6 +720,8 @@ export function normalizeMotionCatalog(payload) {
       isPackaged: true,
       isOfficial,
       isCommunity: !isOfficial,
+      isOwnerPreview,
+      reviewStatus: reviewStatus || undefined,
       sortOrder: Number.isFinite(sortOrderRaw) ? sortOrderRaw : 0,
       entryUrl,
       coverUrl,
@@ -732,6 +739,12 @@ export function normalizeCommunityGames(payload) {
   return normalizeMotionCatalog(payload).games;
 }
 
+export function ownerPreviewStatusLabel(game, locale = 'zh') {
+  if (!game || !game.isOwnerPreview) return '';
+  const copy = hallCopy[locale === 'en' ? 'en' : 'zh'];
+  return copy.reviewStatus[game.reviewStatus] || copy.reviewStatus.pending;
+}
+
 export const hallCopy = {
   zh: {
     brand: '体感游戏专区',
@@ -744,6 +757,12 @@ export const hallCopy = {
     lookShort: '怎么玩',
     newest: '最新',
     community: '社区',
+    ownerPreview: '仅自己可见',
+    reviewStatus: {
+      pending: '待审核',
+      needs_update: '需修改',
+      rejected: '未通过',
+    },
     plays: (n) => `${n.toLocaleString('zh-CN')} 次游玩`,
     row: '游戏',
     prev: '往前',
@@ -805,6 +824,12 @@ export const hallCopy = {
     lookShort: 'How to play',
     newest: 'New',
     community: 'Community',
+    ownerPreview: 'Only visible to you',
+    reviewStatus: {
+      pending: 'Pending',
+      needs_update: 'Needs update',
+      rejected: 'Rejected',
+    },
     plays: (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'play' : 'plays'}`,
     row: 'Games',
     prev: 'Back',
@@ -865,6 +890,12 @@ export const consoleCopy = {
     leave: '退出大屏',
     newest: '最新',
     community: '社区',
+    ownerPreview: '仅自己可见',
+    reviewStatus: {
+      pending: '待审核',
+      needs_update: '需修改',
+      rejected: '未通过',
+    },
     plays: (n) => `${n.toLocaleString('zh-CN')} 次游玩`,
     hold: '长按',
     enter: '进入',
@@ -982,6 +1013,12 @@ export const consoleCopy = {
     leave: 'Exit big screen',
     newest: 'New',
     community: 'Community',
+    ownerPreview: 'Only visible to you',
+    reviewStatus: {
+      pending: 'Pending',
+      needs_update: 'Needs update',
+      rejected: 'Rejected',
+    },
     plays: (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'play' : 'plays'}`,
     hold: 'Hold',
     enter: 'Open',

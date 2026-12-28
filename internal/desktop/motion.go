@@ -50,6 +50,11 @@ func (s *Server) serveMotionGamesAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Header.Set("User-Agent", "AIPassportPlays/"+s.Version+" (desktop)")
 	req.Header.Set("Accept", "application/json")
+	if acct := s.account(); acct != nil {
+		if tok := acct.SessionToken(); tok != "" {
+			req.Header.Set("Cookie", "passport_session="+tok)
+		}
+	}
 	resp, err := s.motionClient().Do(req)
 	if err != nil {
 		reply(w, http.StatusBadGateway, apiError{Code: "network", Message: err.Error()})
@@ -72,8 +77,8 @@ func (s *Server) serveMotionGamesAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 // validateMotionPath validates that a Motion asset request path (/motion-games/*,
-// /api/motion-games/play/*, or /api/motion-games/media/*) is safe and contains
-// no path traversal segments or backslashes.
+// /api/motion-games/play/*, /api/motion-games/preview/*, or /api/motion-games/media/*)
+// is safe and contains no path traversal segments or backslashes.
 func validateMotionPath(r *http.Request) (string, bool) {
 	rawPath := r.URL.Path
 	rawEscaped := r.URL.EscapedPath()
@@ -92,7 +97,7 @@ func validateMotionPath(r *http.Request) (string, bool) {
 	if trailing && !strings.HasSuffix(cleaned, "/") {
 		cleaned += "/"
 	}
-	for _, prefix := range []string{"/motion-games/", "/api/motion-games/play/", "/api/motion-games/media/"} {
+	for _, prefix := range []string{"/motion-games/", "/api/motion-games/play/", "/api/motion-games/preview/", "/api/motion-games/media/"} {
 		if strings.HasPrefix(cleaned, prefix) && cleaned != prefix {
 			return cleaned, true
 		}
@@ -151,6 +156,11 @@ func (s *Server) serveMotionAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("User-Agent", "AIPassportPlays/"+s.Version+" (desktop)")
+	if acct := s.account(); acct != nil {
+		if tok := acct.SessionToken(); tok != "" {
+			req.Header.Set("Cookie", "passport_session="+tok)
+		}
+	}
 	for _, h := range []string{"Range", "If-None-Match", "If-Modified-Since", "Accept"} {
 		if v := r.Header.Get(h); v != "" {
 			req.Header.Set(h, v)
@@ -175,14 +185,19 @@ func (s *Server) serveMotionAsset(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Bad gateway", http.StatusBadGateway)
 			return
 		}
-		// Packaged v2 games (/api/motion-games/play/*) already carry upstream's PassportGame v2
-		// bridge + adapter; only inject the legacy Web Bluetooth polyfill into /motion-games/* HTML.
+		// Packaged v2 games (/api/motion-games/play/* and /api/motion-games/preview/*) already
+		// carry upstream's PassportGame v2 bridge + adapter; only inject the legacy Web Bluetooth
+		// polyfill into /motion-games/* HTML.
 		out := raw
 		if strings.HasPrefix(cleanPath, "/motion-games/") && !bytes.Contains(raw, []byte("__bridgeV2")) {
 			out = injectMotionPolyfill(raw)
 		}
 		w.Header().Set("Content-Type", ct)
-		w.Header().Set("Cache-Control", "no-cache")
+		if strings.HasPrefix(cleanPath, "/api/motion-games/preview/") {
+			w.Header().Set("Cache-Control", "private, no-store")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(out)
 		return
