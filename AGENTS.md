@@ -126,11 +126,23 @@ ESP_REAL_BACKUP_DIR=<目录> go test -count=1 -v -run TestRealDeviceBackup ./pkg
 
 - `pkg/esp` 是自己写的 Go 代码，但协议细节参照 esptool（GPL-2.0-or-later）；不要从 esptool 复制源代码进来。stub 只用 `stub/esp32c3.json`（v2，Apache/MIT），**不要用 esptool 的 v1 stub（GPL）**。改动依赖时更新 `THIRD_PARTY.md`。
 
-### Git
+### 开发、Git 与发布流程（Issue-First）
 
-- 提交信息用 [Conventional Commits](https://www.conventionalcommits.org/)（`feat:`、`fix:`、`docs:`、`chore:`…）。
-- 只有用户要求时才提交、推送或发版。
-- 不要提交 `dist/`、`.runtime/`、备份文件、本机路径或个人信息。仓库是公开的，提交的一切都会被所有人看到。
+所有新功能、Bug 修复与文档改动统一遵守以下流程（与官网及其他客户端仓库一致）：
+
+1. **先建 Issue 再开发**：
+   - 开始前先搜索现有未关闭 Issue（`gh issue list`），已有对应 Issue 则认领分配给自己。
+   - 没有则先新建 GitHub Issue，写明问题背景、目标与验收标准并分配给自己，确认范围清晰无冲突后再动代码。
+2. **从最新 `origin/main` 建短分支**：
+   - `main` 是唯一长期分支，必须随时保持可发布状态；**严禁直接推送 `main`**。
+   - 分支命名采用 `<type>/<issue>-<short-description>`（例如 `feat/57-restore-v2`、`fix/56-ble-scan`）。
+3. **提交、验证与发起 PR**：
+   - 提交信息用 [Conventional Commits](https://www.conventionalcommits.org/)（`feat:`、`fix:`、`docs:`、`chore:`…）。
+   - 发起合入 `main` 的 PR 前运行必跑测试（`go vet ./... && go test -race ./...` 等），在 PR 中写清变更与验证命令并关联 Issue（`Closes #<issue>`）。
+   - 合并一律采用 **squash-merge** 并删除分支（`gh pr merge --squash --delete-branch`）。
+4. **发版与安全红线**：
+   - 只有经用户明确授权、且代码已评审合入 `main` 后才打版本 Tag（`vX.Y.Z`）并发布。
+   - 不要提交 `dist/`、`.runtime/`、备份文件、本机路径或个人信息。仓库是公开的，提交的一切都会被所有人看到。
 
 ## 名字
 
