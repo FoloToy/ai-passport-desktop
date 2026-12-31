@@ -208,24 +208,31 @@ func TestDownloadMotionManifestAndCache(t *testing.T) {
 func TestMotionIdentityPartition(t *testing.T) {
 	for _, name := range []string{"legacy_cardid", "cardid"} {
 		t.Run(name, func(t *testing.T) {
-			check := func(ids ...[3]any) error {
+			check := func(ids ...[3]any) (int, bool, error) {
 				entries := [][3]any{{"factory", factoryAppOffset, 3145728}, {"netcfg", netcfgOffset, netcfgSize}, {"recovery", installerOffset, installerSize}}
 				boot := []byte{0xe9}
-				return CheckManifestSegments([]esp.Segment{
+				return CheckAndResolveCardIDOffset([]esp.Segment{
 					{Offset: 0, Data: boot}, {Offset: partTableOffset, Data: makePartitionTable(append(entries, ids...))},
 					{Offset: factoryAppOffset, Data: boot}, {Offset: installerOffset, Data: boot},
 				}, VariantMotion)
 			}
 			valid := [3]any{name, CardIDOffset, CardIDSize}
-			if err := check(valid); err != nil {
-				t.Fatal(err)
+			if off, ok, err := check(valid); err != nil || !ok || off != CardIDOffset {
+				t.Fatalf("got off=0x%x ok=%v err=%v", off, ok, err)
 			}
-			if check() == nil || check([3]any{name, CardIDOffset + 4096, CardIDSize}) == nil ||
-				check([3]any{name, CardIDOffset, CardIDSize - 4096}) == nil {
-				t.Fatal("accepted missing or misplaced identity")
+			// Relocated identity partition with valid 16KB size is dynamically discovered!
+			if off, ok, err := check([3]any{name, CardIDOffset + 0x10000, CardIDSize}); err != nil || !ok || off != CardIDOffset+0x10000 {
+				t.Fatalf("expected relocated identity to succeed: off=0x%x ok=%v err=%v", off, ok, err)
+			}
+			// Missing identity or wrong identity size must fail.
+			if _, _, err := check(); err == nil {
+				t.Fatal("accepted missing identity")
+			}
+			if _, _, err := check([3]any{name, CardIDOffset, CardIDSize - 4096}); err == nil {
+				t.Fatal("accepted wrong identity size")
 			}
 			for _, other := range []string{"legacy_cardid", "cardid"} {
-				if check(valid, [3]any{other, CardIDOffset, CardIDSize}) == nil {
+				if _, _, err := check(valid, [3]any{other, CardIDOffset, CardIDSize}); err == nil {
 					t.Fatal("accepted ambiguous identity", name, other)
 				}
 			}
@@ -296,28 +303,46 @@ func TestDownloadStandardCNManifestAndCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Download(VariantStandardCN) failed: %v", err)
 	}
-	if img.Version != "1.2.6-preview.1" || len(img.Segments) != 5 {
-		t.Fatalf("unexpected Standard CN download: ver=%s segs=%d", img.Version, len(img.Segments))
+	if img.Version != "1.2.6-preview.1" || len(img.Segments) != 5 || img.CardIDOffset != CardIDOffset {
+		t.Fatalf("unexpected Standard CN download: ver=%s segs=%d cardid=0x%x", img.Version, len(img.Segments), img.CardIDOffset)
 	}
 
-	// Legacy 4-file table or missing installer must be rejected.
+	// Self-consistent 4-file legacy table passes (forward/backward compatible), while
+	// undeclared segment, oversized segment, or non-0xE9 app segment must fail.
 	legacySegs := []esp.Segment{
 		{Offset: 0, Data: boot},
 		{Offset: partTableOffset, Data: legacyTable},
 		{Offset: factoryAppOffset, Data: app},
 		{Offset: imgavaOffset, Data: ava},
 	}
-	if err := CheckManifestSegments(legacySegs, VariantStandardCN); err == nil {
-		t.Fatal("expected legacy 4-file Standard CN table to fail")
+	if err := CheckManifestSegments(legacySegs, VariantStandardCN); err != nil {
+		t.Fatalf("expected self-consistent 4-file Standard CN table to pass, got %v", err)
 	}
-	missingInstSegs := []esp.Segment{
+	if err := CheckManifestSegments(append(legacySegs, esp.Segment{Offset: installerOffset, Data: inst}), VariantStandardCN); err == nil {
+		t.Fatal("expected segment not declared in partition table to fail")
+	}
+	badAppSegs := []esp.Segment{
 		{Offset: 0, Data: boot},
 		{Offset: partTableOffset, Data: table},
 		{Offset: factoryAppOffset, Data: app},
 		{Offset: imgavaOffset, Data: ava},
+		{Offset: installerOffset, Data: []byte{0x00, 0x01}},
 	}
-	if err := CheckManifestSegments(missingInstSegs, VariantStandardCN); err == nil {
-		t.Fatal("expected Standard CN without installer segment to fail")
+	if err := CheckManifestSegments(badAppSegs, VariantStandardCN); err == nil {
+		t.Fatal("expected non-0xE9 installer app segment to fail")
+	}
+	// Single-file 0x0 merged image with embedded partition table dynamically resolves cardid.
+	merged := bytes.Repeat([]byte{0xFF}, 0x20000)
+	copy(merged[0:], boot)
+	copy(merged[partTableOffset:], table)
+	copy(merged[factoryAppOffset:], app)
+	if off, ok, err := CheckAndResolveCardIDOffset([]esp.Segment{{Offset: 0, Data: merged}}, VariantStandardCN); err != nil || !ok || off != CardIDOffset {
+		t.Fatalf("merged 0x0 check failed: off=0x%x ok=%v err=%v", off, ok, err)
+	}
+	// SafeCleanupSegments skips markers overlapped by firmware segments.
+	blocked := SafeCleanupSegments(VariantStandardCN, []esp.Segment{{Offset: InstallJournalOffset, Data: make([]byte, BootMarkerSize)}}, CardIDOffset)
+	if len(blocked) != 1 || blocked[0].Offset != PassportRequestOffset {
+		t.Fatalf("expected SafeCleanupSegments to skip 0x6B8000, got %+v", blocked)
 	}
 }
 
