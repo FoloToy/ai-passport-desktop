@@ -268,9 +268,9 @@ func (j *restoreJob) free(dir string) uint64 {
 	return n
 }
 
-func (j *restoreJob) resolveRestoreFirmware(mac string, offlineSegs []esp.Segment) ([]esp.Segment, string, factory.Variant, bool, error) {
+func (j *restoreJob) resolveRestoreFirmware(mac string, offlineSegs []esp.Segment) ([]esp.Segment, string, factory.Variant, int, bool, error) {
 	if j.onlineOrigin == "" {
-		return offlineSegs, factory.Version, factory.VariantStandardCN, false, nil
+		return offlineSegs, factory.Version, factory.VariantStandardCN, CardIDOffset, false, nil
 	}
 	ctx := j.ctx
 	if ctx == nil {
@@ -282,7 +282,7 @@ func (j *restoreJob) resolveRestoreFirmware(mac string, offlineSegs []esp.Segmen
 	var target factory.Variant
 	if explicit != "" && explicit != "auto" {
 		if !explicit.Valid() {
-			return nil, "", "", false, coded("firmware", "Unsupported firmware edition: %s", j.variant)
+			return nil, "", "", 0, false, coded("firmware", "Unsupported firmware edition: %s", j.variant)
 		}
 		target = explicit
 		j.log("Selected default firmware edition: %s", target)
@@ -295,7 +295,7 @@ func (j *restoreJob) resolveRestoreFirmware(mac string, offlineSegs []esp.Segmen
 	}
 
 	if err := j.checkCancel(); err != nil {
-		return nil, "", "", false, err
+		return nil, "", "", 0, false, err
 	}
 	j.stage("downloading")
 	j.emit(Event{Type: "progress", Percent: 0})
@@ -306,19 +306,23 @@ func (j *restoreJob) resolveRestoreFirmware(mac string, offlineSegs []esp.Segmen
 	})
 	if err == nil {
 		label := fmt.Sprintf("%s %s", img.Variant, img.Version)
-		j.log("Downloaded and verified official default firmware %s (%d segments)", label, len(img.Segments))
-		return img.Segments, label, img.Variant, true, nil
+		cardIDOff := img.CardIDOffset
+		if cardIDOff <= 0 {
+			cardIDOff = img.Variant.CardIDOffset()
+		}
+		j.log("Downloaded and verified official default firmware %s (%d segments, cardid @ 0x%x)", label, len(img.Segments), cardIDOff)
+		return img.Segments, label, img.Variant, cardIDOff, true, nil
 	}
 	// Offline fallback: when Standard CN is selected/resolved and bundled offline firmware is available,
 	// fall back cleanly on network failures. Never flash Standard CN over a confirmed Motion/TRAE/XiaoZhi device.
 	if errors.Is(err, factory.ErrNetwork) && target == factory.VariantStandardCN && len(offlineSegs) > 0 {
 		j.log("Online firmware download unavailable (%v); falling back to bundled offline %s", err, factory.Version)
-		return offlineSegs, factory.Version, factory.VariantStandardCN, false, nil
+		return offlineSegs, factory.Version, factory.VariantStandardCN, CardIDOffset, false, nil
 	}
 	if errors.Is(err, factory.ErrNetwork) {
-		return nil, "", "", false, coded("network", "Could not download %s default firmware: %v", target, err)
+		return nil, "", "", 0, false, coded("network", "Could not download %s default firmware: %v", target, err)
 	}
-	return nil, "", "", false, coded("firmware", "%v", err)
+	return nil, "", "", 0, false, coded("firmware", "%v", err)
 }
 
 func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult, error) {
@@ -354,16 +358,15 @@ func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult
 	j.emit(Event{Type: "identified", Chip: chip, MAC: mac, Flash: esp.SizeName(size)})
 	j.log("8 MB flash confirmed")
 
-	segs, fwLabel, targetVariant, isOnline, err := j.resolveRestoreFirmware(mac, offlineSegs)
+	segs, fwLabel, targetVariant, cardIDOff, isOnline, err := j.resolveRestoreFirmware(mac, offlineSegs)
 	if err != nil {
 		return restoreResult{}, err
 	}
-	cardIDOff := targetVariant.CardIDOffset()
+	var cleanupSegs []esp.Segment
 	if isOnline {
-		if cleanup := factory.CleanupSegments(targetVariant); len(cleanup) > 0 {
+		cleanupSegs = factory.SafeCleanupSegments(targetVariant, segs, cardIDOff)
+		if len(cleanupSegs) > 0 {
 			j.log("Will clear stale install boot markers (0x6B8000 / 0x6BA000)")
-			segs = append(append([]esp.Segment(nil), segs...), cleanup...)
-			sort.Slice(segs, func(i, k int) bool { return segs[i].Offset < segs[k].Offset })
 		}
 	}
 
@@ -372,9 +375,11 @@ func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult
 	}
 	j.stage("backup")
 	j.log("Backing up the partition table")
-	if _, err = j.readTo(d, partitionOffset, partitionSize, filepath.Join(session, "partition-table-before.bin")); err != nil {
+	tableBefore, err := j.readTo(d, partitionOffset, partitionSize, filepath.Join(session, "partition-table-before.bin"))
+	if err != nil {
 		return restoreResult{}, err
 	}
+	currentCardIDOff, hasCurrentCardIDOff := factory.CardIDOffsetFromTable(tableBefore)
 	j.log("Backing up the cardid identity area (0x%x)", cardIDOff)
 	cardid, err := j.readTo(d, cardIDOff, CardIDSize, filepath.Join(session, "cardid-before.bin"))
 	if err != nil {
@@ -390,7 +395,8 @@ func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult
 	j.log("cardid SHA-256 %s, status %s", cardidHash, status)
 
 	// If target cardid slot lacks valid NVS identity (e.g. a >3.27 MiB play vaulted it to
-	// 0x6B4000, or switching between standard 0x356000 and XiaoZhi 0x66A000), recover it automatically.
+	// 0x6B4000, or switching between standard 0x356000, XiaoZhi 0x66A000, or a custom offset),
+	// recover it automatically.
 	var vaultRecover []byte
 	if status != "keys" && firmware.ReadCardID(cardid) == nil {
 		sn := compactMAC(mac)
@@ -407,10 +413,17 @@ func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult
 			}
 			return true
 		}
-		if cardIDOff != CardIDOffset && matchesDevice(stdBefore) {
+		if hasCurrentCardIDOff && currentCardIDOff != cardIDOff && currentCardIDOff != CardIDOffset {
+			if cb, cerr := d.Read(currentCardIDOff, CardIDSize, nil); cerr == nil && matchesDevice(cb) {
+				vaultRecover = cb
+				_ = os.WriteFile(filepath.Join(session, "cardid-current-before.bin"), cb, 0o644)
+				j.log("Found valid device identity at current partition offset 0x%x; will migrate to 0x%x", currentCardIDOff, cardIDOff)
+			}
+		}
+		if len(vaultRecover) == 0 && cardIDOff != CardIDOffset && matchesDevice(stdBefore) {
 			vaultRecover = stdBefore
 			j.log("Found valid device identity at 0x%x; will migrate to 0x%x", CardIDOffset, cardIDOff)
-		} else if cardIDOff == CardIDOffset {
+		} else if len(vaultRecover) == 0 && cardIDOff == CardIDOffset {
 			if xb, xerr := d.Read(factory.XiaozhiCardIDOffset, CardIDSize, nil); xerr == nil && matchesDevice(xb) {
 				vaultRecover = xb
 				_ = os.WriteFile(filepath.Join(session, "cardid-xiaozhi-before.bin"), xb, 0o644)
@@ -424,6 +437,36 @@ func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult
 				j.log("Found valid vaulted device identity at 0x6B4000; will restore to 0x%x", cardIDOff)
 			}
 		}
+	}
+
+	// If the downloaded firmware is a single-file 0x0 merged image spanning cardIDOff,
+	// splice the preserved/recovered identity bytes into the image before flashing.
+	mergedSpliced := false
+	writeSegs := append([]esp.Segment(nil), segs...)
+	if len(writeSegs) == 1 && writeSegs[0].Offset == 0 && len(writeSegs[0].Data) > cardIDOff {
+		identityBytes := cardid
+		if len(vaultRecover) == CardIDSize {
+			identityBytes = vaultRecover
+		}
+		needed := len(writeSegs[0].Data)
+		if cardIDOff+CardIDSize > needed {
+			needed = cardIDOff + CardIDSize
+		}
+		patched := bytes.Repeat([]byte{0xFF}, needed)
+		copy(patched, writeSegs[0].Data)
+		copy(patched[cardIDOff:cardIDOff+CardIDSize], identityBytes)
+		writeSegs[0] = esp.Segment{Offset: 0, Data: patched}
+		mergedSpliced = true
+		if len(vaultRecover) == CardIDSize {
+			cardid = vaultRecover
+			s := sha256.Sum256(cardid)
+			cardidHash = hex.EncodeToString(s[:])
+			status = cardIDStatus(cardid)
+		}
+	}
+	if len(cleanupSegs) > 0 {
+		writeSegs = append(writeSegs, cleanupSegs...)
+		sort.Slice(writeSegs, func(i, k int) bool { return writeSegs[i].Offset < writeSegs[k].Offset })
 	}
 
 	full := false
@@ -446,18 +489,18 @@ func (j *restoreJob) restore(d Device, offlineSegs []esp.Segment) (restoreResult
 	}
 	j.writeStarted = true
 	j.stage("writing")
-	j.log("Writing %d default firmware segments (no erase_flash, cardid untouched)", len(segs))
-	if err = d.Write(segs, percent(j.emit)); err != nil {
+	j.log("Writing %d default firmware segments (no erase_flash, cardid protected)", len(writeSegs))
+	if err = d.Write(writeSegs, percent(j.emit)); err != nil {
 		return restoreResult{}, j.fail("write", err)
 	}
 	j.stage("verifying")
 	j.log("Verifying every segment")
-	if err = verify(d, segs); err != nil {
+	if err = verify(d, writeSegs); err != nil {
 		return restoreResult{}, j.fail("verify", err)
 	}
 
 	j.stage("cardid")
-	if len(vaultRecover) == CardIDSize {
+	if !mergedSpliced && len(vaultRecover) == CardIDSize {
 		j.log("Restoring device identity to 0x%x", cardIDOff)
 		restoreSeg := []esp.Segment{{Offset: cardIDOff, Data: vaultRecover}}
 		if err = d.Write(restoreSeg, nil); err != nil {

@@ -89,6 +89,68 @@ func CleanupSegments(v Variant) []esp.Segment {
 	return BootMarkerCleanupSegments()
 }
 
+// SafeCleanupSegments returns only the boot-marker cleanup sectors that do not overlap
+// any firmware segment or the resolved target identity partition.
+func SafeCleanupSegments(v Variant, segs []esp.Segment, cardIDOff int) []esp.Segment {
+	hasResidentRecovery := false
+	if table := ExtractPartitionTable(segs); table != nil {
+		if entries, err := parsePartitionEntries(table); err == nil {
+			for _, e := range entries {
+				if e.Name == "recovery" && e.Offset == installerOffset {
+					hasResidentRecovery = true
+					break
+				}
+			}
+		}
+	}
+	if !v.ClearsInstallJournal() && !hasResidentRecovery {
+		return nil
+	}
+	cardEnd := cardIDOff + CardIDSize
+	var out []esp.Segment
+	for _, marker := range BootMarkerCleanupSegments() {
+		mStart := marker.Offset
+		mEnd := mStart + len(marker.Data)
+		if mStart < cardEnd && mEnd > cardIDOff {
+			continue
+		}
+		overlaps := false
+		for _, s := range segs {
+			sEnd := s.Offset + len(s.Data)
+			if mStart < sEnd && mEnd > s.Offset {
+				overlaps = true
+				break
+			}
+		}
+		if !overlaps {
+			out = append(out, marker)
+		}
+	}
+	return out
+}
+
+const (
+	minMergedImageSize = 0x1000
+)
+
+var safeFilenamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+func isSafeFilename(name string) bool {
+	return name != "" && !strings.Contains(name, "..") && safeFilenamePattern.MatchString(name)
+}
+
+type partitionEntry struct {
+	Name    string
+	Type    byte
+	Subtype byte
+	Offset  int
+	Size    int
+}
+
+func (p partitionEntry) isApp() bool {
+	return p.Type == 0x00 || p.Name == "factory" || p.Name == "recovery" || strings.HasPrefix(p.Name, "ota_")
+}
+
 // Valid reports whether v is one of the known variants.
 func (v Variant) Valid() bool {
 	if v == VariantMotionCN || v == VariantMotionIntl {
@@ -355,25 +417,13 @@ func Addresses(variant Variant) map[string]int {
 	return m
 }
 
-// acceptedAddresses returns the accepted filename -> flash offset map for variant,
-// supporting both legacy and PR #19 renamed default/wireless-installer artifacts.
-func acceptedAddresses(variant Variant) map[string]int {
-	m := Addresses(variant)
-	if variant.IsMotion() {
-		m["AI-Passport-Default.bin"] = factoryAppOffset
-		m["Passport-Wireless-Installer.bin"] = installerOffset
-	} else if variant == VariantStandardCN || variant == VariantStandardIntl {
-		m["Passport-Wireless-Installer.bin"] = installerOffset
-	}
-	return m
-}
-
 // OnlineImage is a verified default firmware downloaded from manifest.json.
 type OnlineImage struct {
 	Variant         Variant
 	Version         string
 	ProductKey      string
 	HardwareVersion string
+	CardIDOffset    int
 	Segments        []esp.Segment
 }
 
@@ -390,6 +440,35 @@ type manifestDoc struct {
 	ProductKey      string         `json:"productKey"`
 	HardwareVersion string         `json:"hardwareVersion"`
 	Files           []manifestFile `json:"files"`
+}
+
+func validateManifestEntries(entries []manifestFile) (int64, error) {
+	if len(entries) == 0 {
+		return 0, fmt.Errorf("%w: manifest contains no files", ErrCorrupt)
+	}
+	ordered := append([]manifestFile(nil), entries...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Address < ordered[j].Address })
+	var total int64
+	var lastEnd int64
+	for _, f := range ordered {
+		name := strings.TrimSpace(f.Name)
+		sha := strings.ToLower(strings.TrimSpace(f.SHA256))
+		if !isSafeFilename(name) {
+			return 0, fmt.Errorf("%w: unsafe filename %q", ErrCorrupt, f.Name)
+		}
+		if f.Address < 0 || f.Size <= 0 || int64(f.Address)+int64(f.Size) > FlashSize {
+			return 0, fmt.Errorf("%w: segment %q (0x%x+%d) out of 8 MB bounds", ErrCorrupt, name, f.Address, f.Size)
+		}
+		if !sha256Pattern.MatchString(sha) {
+			return 0, fmt.Errorf("%w: invalid sha256 for %q", ErrCorrupt, name)
+		}
+		if int64(f.Address) < lastEnd {
+			return 0, fmt.Errorf("%w: overlapping segment %q at 0x%x", ErrCorrupt, name, f.Address)
+		}
+		lastEnd = int64(f.Address) + int64(f.Size)
+		total += int64(f.Size)
+	}
+	return total, nil
 }
 
 // Download fetches, verifies, caches (when cacheDir != ""), and structurally validates
@@ -467,10 +546,14 @@ func Download(
 			progress(int64(len(data)), int64(len(data)))
 		}
 		segs := []esp.Segment{{Offset: 0, Data: data}}
-		if err := CheckManifestSegments(segs, variant); err != nil {
+		cardOff, hasCardOff, err := CheckAndResolveCardIDOffset(segs, variant)
+		if err != nil {
 			return nil, err
 		}
-		return &OnlineImage{Variant: variant, Version: watchaVersion, Segments: segs}, nil
+		if !hasCardOff {
+			cardOff = variant.CardIDOffset()
+		}
+		return &OnlineImage{Variant: variant, Version: watchaVersion, CardIDOffset: cardOff, Segments: segs}, nil
 	}
 	if variant == VariantJD {
 		jdBase := trimmedOrigin + "/assets/firmwares/" + jdReleaseSubpath
@@ -490,48 +573,51 @@ func Download(
 		if err := json.Unmarshal(rawManifest, &jm); err != nil {
 			return nil, fmt.Errorf("%w: invalid JD manifest JSON: %v", ErrCorrupt, err)
 		}
-		want := Addresses(variant)
-		if jm.Version != jdReleaseVersion || len(jm.Segments) != len(want) {
-			return nil, fmt.Errorf("%w: unexpected JD manifest", ErrCorrupt)
+		jm.Version = strings.TrimSpace(jm.Version)
+		if jm.Version == "" || len(jm.Segments) == 0 {
+			return nil, fmt.Errorf("%w: JD manifest missing version or segments", ErrCorrupt)
 		}
-		var total int64
+		entries := make([]manifestFile, 0, len(jm.Segments))
 		for _, f := range jm.Segments {
-			addr, ok := want[f.File]
-			sha := strings.ToLower(strings.TrimSpace(f.SHA256))
-			if !ok || f.Offset != addr || f.Size <= 0 || !sha256Pattern.MatchString(sha) {
-				return nil, fmt.Errorf("%w: unexpected JD segment %q", ErrCorrupt, f.File)
-			}
-			total += int64(f.Size)
+			entries = append(entries, manifestFile{
+				Name:    strings.TrimSpace(f.File),
+				Address: f.Offset,
+				Size:    f.Size,
+				SHA256:  strings.ToLower(strings.TrimSpace(f.SHA256)),
+			})
+		}
+		total, err := validateManifestEntries(entries)
+		if err != nil {
+			return nil, err
 		}
 		var done int64
-		segs := make([]esp.Segment, 0, len(jm.Segments))
+		segs := make([]esp.Segment, 0, len(entries))
 		verCacheDir := ""
 		if cacheDir != "" {
 			verCacheDir = filepath.Join(cacheDir, string(variant), sanitizePathPart(jm.Version))
 		}
-		for _, f := range jm.Segments {
-			sha := strings.ToLower(strings.TrimSpace(f.SHA256))
+		for _, f := range entries {
 			var data []byte
 			if verCacheDir != "" {
-				if b, err := os.ReadFile(filepath.Join(verCacheDir, f.File)); err == nil && len(b) == f.Size {
+				if b, err := os.ReadFile(filepath.Join(verCacheDir, f.Name)); err == nil && len(b) == f.Size {
 					sum := sha256.Sum256(b)
-					if hex.EncodeToString(sum[:]) == sha {
+					if hex.EncodeToString(sum[:]) == f.SHA256 {
 						data = b
 					}
 				}
 			}
 			if len(data) == 0 {
-				u := fmt.Sprintf("%s/%s?v=%s&sha=%s", jdBase, f.File, url.QueryEscape(jm.Version), sha[:12])
+				u := fmt.Sprintf("%s/%s?v=%s&sha=%s", jdBase, f.Name, url.QueryEscape(jm.Version), f.SHA256[:12])
 				data, err = getBytes(u)
 				if err != nil {
 					return nil, err
 				}
 				sum := sha256.Sum256(data)
-				if len(data) != f.Size || hex.EncodeToString(sum[:]) != sha {
-					return nil, fmt.Errorf("%w: %s checksum mismatch", ErrCorrupt, f.File)
+				if len(data) != f.Size || hex.EncodeToString(sum[:]) != f.SHA256 {
+					return nil, fmt.Errorf("%w: %s checksum mismatch", ErrCorrupt, f.Name)
 				}
 				if verCacheDir != "" && os.MkdirAll(verCacheDir, 0o755) == nil {
-					dest := filepath.Join(verCacheDir, f.File)
+					dest := filepath.Join(verCacheDir, f.Name)
 					tmp := dest + ".tmp"
 					if os.WriteFile(tmp, data, 0o644) == nil {
 						_ = os.Rename(tmp, dest)
@@ -542,13 +628,17 @@ func Download(
 			if progress != nil {
 				progress(done, total)
 			}
-			segs = append(segs, esp.Segment{Offset: f.Offset, Data: data})
+			segs = append(segs, esp.Segment{Offset: f.Address, Data: data})
 		}
 		sort.Slice(segs, func(i, j int) bool { return segs[i].Offset < segs[j].Offset })
-		if err := CheckManifestSegments(segs, variant); err != nil {
+		cardOff, hasCardOff, err := CheckAndResolveCardIDOffset(segs, variant)
+		if err != nil {
 			return nil, err
 		}
-		return &OnlineImage{Variant: variant, Version: jm.Version, Segments: segs}, nil
+		if !hasCardOff {
+			cardOff = variant.CardIDOffset()
+		}
+		return &OnlineImage{Variant: variant, Version: jm.Version, CardIDOffset: cardOff, Segments: segs}, nil
 	}
 	rawManifest, err := getBytes(base + "/manifest.json")
 	if err != nil {
@@ -558,58 +648,53 @@ func Download(
 	if err := json.Unmarshal(rawManifest, &m); err != nil {
 		return nil, fmt.Errorf("%w: invalid manifest JSON: %v", ErrCorrupt, err)
 	}
-	if m.Version == "" || m.FirmwareCommit == "" || m.ProductKey == "" || m.HardwareVersion == "" {
-		return nil, fmt.Errorf("%w: manifest missing required fields", ErrCorrupt)
+	m.Version = strings.TrimSpace(m.Version)
+	m.ProductKey = strings.TrimSpace(m.ProductKey)
+	m.HardwareVersion = strings.TrimSpace(m.HardwareVersion)
+	if m.Version == "" {
+		return nil, fmt.Errorf("%w: manifest missing version", ErrCorrupt)
 	}
-	want := Addresses(variant)
-	expectedOffsets := make(map[int]bool, len(want))
-	for _, off := range want {
-		expectedOffsets[off] = true
-	}
-	accepted := acceptedAddresses(variant)
-	if len(m.Files) != len(expectedOffsets) {
-		return nil, fmt.Errorf("%w: manifest has %d files, want %d", ErrCorrupt, len(m.Files), len(expectedOffsets))
-	}
-	seenAddr := map[int]bool{}
-	var total int64
+	entries := make([]manifestFile, 0, len(m.Files))
 	for _, f := range m.Files {
-		addr, ok := accepted[f.Name]
-		sha := strings.ToLower(strings.TrimSpace(f.SHA256))
-		if !ok || !expectedOffsets[f.Address] || seenAddr[f.Address] || f.Address != addr || f.Size <= 0 || !sha256Pattern.MatchString(sha) {
-			return nil, fmt.Errorf("%w: unexpected manifest entry %q", ErrCorrupt, f.Name)
-		}
-		seenAddr[f.Address] = true
-		total += int64(f.Size)
+		entries = append(entries, manifestFile{
+			Name:    strings.TrimSpace(f.Name),
+			Address: f.Address,
+			Size:    f.Size,
+			SHA256:  strings.ToLower(strings.TrimSpace(f.SHA256)),
+		})
+	}
+	total, err := validateManifestEntries(entries)
+	if err != nil {
+		return nil, err
 	}
 
 	var done int64
-	segs := make([]esp.Segment, 0, len(m.Files))
+	segs := make([]esp.Segment, 0, len(entries))
 	verCacheDir := ""
 	if cacheDir != "" {
 		verCacheDir = filepath.Join(cacheDir, string(variant), sanitizePathPart(m.Version))
 	}
 
-	for _, f := range m.Files {
-		sha := strings.ToLower(strings.TrimSpace(f.SHA256))
+	for _, f := range entries {
 		var data []byte
 		cached := false
 		if verCacheDir != "" {
 			if b, err := os.ReadFile(filepath.Join(verCacheDir, f.Name)); err == nil && len(b) == f.Size {
 				sum := sha256.Sum256(b)
-				if hex.EncodeToString(sum[:]) == sha {
+				if hex.EncodeToString(sum[:]) == f.SHA256 {
 					data = b
 					cached = true
 				}
 			}
 		}
 		if !cached {
-			u := fmt.Sprintf("%s/%s?v=%s&sha=%s", base, f.Name, url.QueryEscape(m.Version), sha[:12])
+			u := fmt.Sprintf("%s/%s?v=%s&sha=%s", base, f.Name, url.QueryEscape(m.Version), f.SHA256[:12])
 			data, err = getBytes(u)
 			if err != nil {
 				return nil, err
 			}
 			sum := sha256.Sum256(data)
-			if len(data) != f.Size || hex.EncodeToString(sum[:]) != sha {
+			if len(data) != f.Size || hex.EncodeToString(sum[:]) != f.SHA256 {
 				return nil, fmt.Errorf("%w: %s checksum mismatch", ErrCorrupt, f.Name)
 			}
 			if verCacheDir != "" && os.MkdirAll(verCacheDir, 0o755) == nil {
@@ -628,14 +713,19 @@ func Download(
 	}
 
 	sort.Slice(segs, func(i, j int) bool { return segs[i].Offset < segs[j].Offset })
-	if err := CheckManifestSegments(segs, variant); err != nil {
+	cardOff, hasCardOff, err := CheckAndResolveCardIDOffset(segs, variant)
+	if err != nil {
 		return nil, err
+	}
+	if !hasCardOff {
+		cardOff = variant.CardIDOffset()
 	}
 	return &OnlineImage{
 		Variant:         variant,
 		Version:         m.Version,
 		ProductKey:      m.ProductKey,
 		HardwareVersion: m.HardwareVersion,
+		CardIDOffset:    cardOff,
 		Segments:        segs,
 	}, nil
 }
@@ -655,181 +745,185 @@ func sanitizePathPart(s string) string {
 	return b.String()
 }
 
-// CheckManifestSegments runs the website & Android structural checks on downloaded
+// CheckManifestSegments runs manifest-driven structural checks on downloaded
 // segments before anything is written to the device.
 func CheckManifestSegments(segs []esp.Segment, variant Variant) error {
-	if variant == VariantWatcha {
-		if len(segs) != 1 || segs[0].Offset != 0 || len(segs[0].Data) != watchaSize || segs[0].Data[0] != 0xE9 {
-			return fmt.Errorf("%w: invalid watcha firmware image", ErrCorrupt)
-		}
-		return nil
+	_, _, err := CheckAndResolveCardIDOffset(segs, variant)
+	return err
+}
+
+// CheckAndResolveCardIDOffset validates firmware segment structure against the downloaded
+// partition table (or single-file 0x0 merged layout) and returns the dynamically discovered
+// cardid / legacy_cardid partition offset when present.
+func CheckAndResolveCardIDOffset(segs []esp.Segment, variant Variant) (int, bool, error) {
+	if len(segs) == 0 {
+		return 0, false, fmt.Errorf("%w: no firmware segments", ErrCorrupt)
 	}
+	ordered := append([]esp.Segment(nil), segs...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Offset < ordered[j].Offset })
+	var lastEnd int64
+	for _, s := range ordered {
+		if s.Offset < 0 || len(s.Data) == 0 || int64(s.Offset)+int64(len(s.Data)) > FlashSize {
+			return 0, false, fmt.Errorf("%w: segment at 0x%x (%d B) exceeds 8 MB flash", ErrCorrupt, s.Offset, len(s.Data))
+		}
+		if int64(s.Offset) < lastEnd {
+			return 0, false, fmt.Errorf("%w: overlapping segment at 0x%x", ErrCorrupt, s.Offset)
+		}
+		lastEnd = int64(s.Offset) + int64(len(s.Data))
+	}
+
+	// Single-file full-flash / merged image starting at 0x0.
+	if len(ordered) == 1 && ordered[0].Offset == 0 {
+		img := ordered[0].Data
+		if len(img) < minMergedImageSize {
+			return 0, false, fmt.Errorf("%w: merged image too small (%d B)", ErrCorrupt, len(img))
+		}
+		if img[0] != 0xE9 {
+			return 0, false, fmt.Errorf("%w: merged image at 0x0 missing ESP32 magic 0xE9", ErrCorrupt)
+		}
+		embedded := ExtractPartitionTable(ordered)
+		if embedded == nil {
+			return 0, false, nil
+		}
+		entries, err := parsePartitionEntries(embedded)
+		if err != nil {
+			return 0, false, err
+		}
+		id, err := findIdentityPartition(entries)
+		if err != nil {
+			return 0, false, err
+		}
+		if id != nil {
+			return id.Offset, true, nil
+		}
+		return 0, false, nil
+	}
+
 	by := map[int][]byte{}
-	for _, s := range segs {
+	for _, s := range ordered {
 		by[s.Offset] = s.Data
 	}
-	appOffsets := []int{0, factoryAppOffset}
-	if variant == VariantTrae {
-		appOffsets = append(appOffsets, traeRecOffset)
+	boot := by[0]
+	if len(boot) == 0 || boot[0] != 0xE9 {
+		return 0, false, fmt.Errorf("%w: missing or invalid bootloader at 0x0", ErrCorrupt)
 	}
-	if variant.IsMotion() || variant == VariantStandardCN || variant == VariantStandardIntl || variant == VariantXiaozhi {
-		appOffsets = append(appOffsets, installerOffset)
-	}
-	for _, at := range appOffsets {
-		d := by[at]
-		if len(d) == 0 || d[0] != 0xE9 {
-			return fmt.Errorf("%w: segment at 0x%x is not an ESP image", ErrCorrupt, at)
-		}
+	if len(boot) > partTableOffset {
+		return 0, false, fmt.Errorf("%w: bootloader overlaps partition table", ErrCorrupt)
 	}
 
 	table := by[partTableOffset]
 	if len(table) != 3072 {
-		return fmt.Errorf("%w: partition table size %d, want 3072", ErrCorrupt, len(table))
+		return 0, false, fmt.Errorf("%w: partition table size %d, want 3072", ErrCorrupt, len(table))
 	}
-	parts, err := parsePartitions(table)
+	entries, err := parsePartitionEntries(table)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
-	need := func(name string, off, sz int) error {
-		p, ok := parts[name]
-		if !ok || p[0] != off || p[1] != sz {
-			return fmt.Errorf("%w: partition %s mismatch", ErrCorrupt, name)
-		}
-		return nil
+	if len(entries) == 0 {
+		return 0, false, fmt.Errorf("%w: partition table has no valid entries", ErrCorrupt)
 	}
 
-	if variant == VariantXiaozhi {
-		if err := need("factory", factoryAppOffset, xiaozhiFactorySize); err != nil {
-			return err
+	byOffset := make(map[int]partitionEntry, len(entries))
+	for _, e := range entries {
+		byOffset[e.Offset] = e
+	}
+	hasAppSegment := false
+	for _, s := range ordered {
+		if s.Offset == 0 || s.Offset == partTableOffset {
+			continue
 		}
-		if err := need("petart", xiaozhiPetartOffset, xiaozhiPetartSize); err != nil {
-			return err
+		part, ok := byOffset[s.Offset]
+		if !ok {
+			return 0, false, fmt.Errorf("%w: segment at 0x%x not declared in partition table", ErrCorrupt, s.Offset)
 		}
-		if err := need("companion", xiaozhiCompOffset, xiaozhiCompSize); err != nil {
-			return err
+		if len(s.Data) > part.Size {
+			return 0, false, fmt.Errorf("%w: segment at 0x%x (%d B) exceeds partition %q (%d B)", ErrCorrupt, s.Offset, len(s.Data), part.Name, part.Size)
 		}
-		if err := need("imgava", xiaozhiImgavaOffset, xiaozhiImgavaSize); err != nil {
-			return err
-		}
-		if err := need("cardid", XiaozhiCardIDOffset, CardIDSize); err != nil {
-			return err
-		}
-		if err := need("netcfg", netcfgOffset, netcfgSize); err != nil {
-			return err
-		}
-		if err := need("recovery", installerOffset, installerSize); err != nil {
-			return err
-		}
-		if app := by[factoryAppOffset]; len(app) == 0 || len(app) > xiaozhiFactorySize {
-			return fmt.Errorf("%w: xiaozhi factory segment size invalid", ErrCorrupt)
-		}
-		if pet := by[xiaozhiPetartOffset]; len(pet) == 0 || len(pet) > xiaozhiPetartSize {
-			return fmt.Errorf("%w: xiaozhi petart segment size invalid", ErrCorrupt)
-		}
-		if comp := by[xiaozhiCompOffset]; len(comp) == 0 || len(comp) > xiaozhiCompSize {
-			return fmt.Errorf("%w: xiaozhi companion segment size invalid", ErrCorrupt)
-		}
-		if ava := by[xiaozhiImgavaOffset]; len(ava) == 0 || len(ava) > xiaozhiImgavaSize {
-			return fmt.Errorf("%w: xiaozhi imgava segment size invalid", ErrCorrupt)
-		}
-		if rec := by[installerOffset]; len(rec) == 0 || len(rec) > installerSize {
-			return fmt.Errorf("%w: xiaozhi recovery segment size invalid", ErrCorrupt)
-		}
-	} else {
-		if err := need("factory", factoryAppOffset, 3145728); err != nil {
-			return err
-		}
-
-		if variant == VariantJD {
-			if err := need("cardid", CardIDOffset, CardIDSize); err != nil {
-				return err
+		if part.isApp() {
+			if s.Data[0] != 0xE9 {
+				return 0, false, fmt.Errorf("%w: app segment %q at 0x%x is not an ESP image", ErrCorrupt, part.Name, s.Offset)
 			}
-			if err := need("imgava", imgavaOffset, 1048576); err != nil {
-				return err
-			}
-			if err := need("petart", petartOffset, petartSize); err != nil {
-				return err
-			}
-			if pet := by[petartOffset]; len(pet) == 0 || len(pet) > petartSize {
-				return fmt.Errorf("%w: petart segment size invalid", ErrCorrupt)
-			}
-		} else if variant.IsMotion() {
-			_, legacy := parts["legacy_cardid"]
-			_, current := parts["cardid"]
-			if legacy == current {
-				return fmt.Errorf("%w: expected exactly one Motion identity partition", ErrCorrupt)
-			}
-			identity := "cardid"
-			if legacy {
-				identity = "legacy_cardid"
-			}
-			if err := need(identity, CardIDOffset, CardIDSize); err != nil {
-				return err
-			}
-			if err := need("netcfg", netcfgOffset, netcfgSize); err != nil {
-				return err
-			}
-			if err := need("recovery", installerOffset, installerSize); err != nil {
-				return err
-			}
-			if inst := by[installerOffset]; len(inst) == 0 || len(inst) > installerSize {
-				return fmt.Errorf("%w: installer segment size invalid", ErrCorrupt)
-			}
-		} else {
-			ava := by[imgavaOffset]
-			if len(ava) != 1048576 || string(ava[:4]) != "AVA1" {
-				return fmt.Errorf("%w: imgava invalid", ErrCorrupt)
-			}
-			if err := need("cardid", CardIDOffset, CardIDSize); err != nil {
-				return err
-			}
-			if err := need("imgava", imgavaOffset, 1048576); err != nil {
-				return err
-			}
-			switch variant {
-			case VariantTrae:
-				if err := need("recovery", traeRecOffset, traeRecSize); err != nil {
-					return err
-				}
-				if _, ok := parts["imguser"]; ok {
-					return fmt.Errorf("%w: trae firmware must not have imguser", ErrCorrupt)
-				}
-				if rec := by[traeRecOffset]; len(rec) == 0 || len(rec) > traeRecSize {
-					return fmt.Errorf("%w: trae recovery size invalid", ErrCorrupt)
-				}
-			case VariantStandardCN, VariantStandardIntl:
-				if err := need("imguser", 3514368, 131072); err != nil {
-					return err
-				}
-				if err := need("netcfg", netcfgOffset, netcfgSize); err != nil {
-					return err
-				}
-				if err := need("recovery", installerOffset, installerSize); err != nil {
-					return err
-				}
-				if inst := by[installerOffset]; len(inst) == 0 || len(inst) > installerSize {
-					return fmt.Errorf("%w: installer segment size invalid", ErrCorrupt)
-				}
-			default:
-				return fmt.Errorf("%w: unsupported variant %q", ErrCorrupt, variant)
-			}
+			hasAppSegment = true
 		}
 	}
+	if !hasAppSegment {
+		return 0, false, fmt.Errorf("%w: no app segment included in firmware", ErrCorrupt)
+	}
 
-	cardOff := variant.CardIDOffset()
+	identity, err := findIdentityPartition(entries)
+	if err != nil {
+		return 0, false, err
+	}
+	if identity != nil {
+		cardStart := identity.Offset
+		cardEnd := cardStart + CardIDSize
+		for _, s := range ordered {
+			if s.Offset < cardEnd && s.Offset+len(s.Data) > cardStart {
+				return 0, false, fmt.Errorf("%w: segment at 0x%x overlaps identity partition %q (0x%x..0x%x)", ErrCorrupt, s.Offset, identity.Name, cardStart, cardEnd)
+			}
+		}
+		return cardStart, true, nil
+	}
+	if variant != VariantWatcha {
+		return 0, false, fmt.Errorf("%w: partition table missing cardid / legacy_cardid partition", ErrCorrupt)
+	}
+	return 0, false, nil
+}
+
+// ExtractPartitionTable extracts the 3072-byte partition table from either the 0x8000
+// segment or an embedded 0x0 merged image.
+func ExtractPartitionTable(segs []esp.Segment) []byte {
 	for _, s := range segs {
-		if s.Offset < cardOff+CardIDSize && s.Offset+len(s.Data) > cardOff {
-			return fmt.Errorf("%w: segment at 0x%x overlaps cardid", ErrCorrupt, s.Offset)
+		if s.Offset == partTableOffset && len(s.Data) == 3072 {
+			return s.Data
 		}
-		if s.Offset < 0 || s.Offset+len(s.Data) > FlashSize {
-			return fmt.Errorf("%w: segment at 0x%x exceeds 8 MB flash", ErrCorrupt, s.Offset)
+	}
+	for _, s := range segs {
+		if s.Offset == 0 && len(s.Data) >= partTableOffset+3072 &&
+			s.Data[partTableOffset] == 0xAA && s.Data[partTableOffset+1] == 0x50 {
+			return s.Data[partTableOffset : partTableOffset+3072]
 		}
 	}
 	return nil
 }
 
-func parsePartitions(table []byte) (map[string][2]int, error) {
-	out := map[string][2]int{}
+// CardIDOffsetFromTable dynamically discovers the cardid or legacy_cardid offset
+// from raw ESP-IDF partition table bytes.
+func CardIDOffsetFromTable(table []byte) (int, bool) {
+	entries, err := parsePartitionEntries(table)
+	if err != nil {
+		return 0, false
+	}
+	id, err := findIdentityPartition(entries)
+	if err != nil || id == nil {
+		return 0, false
+	}
+	return id.Offset, true
+}
+
+func findIdentityPartition(entries []partitionEntry) (*partitionEntry, error) {
+	var found *partitionEntry
+	for i := range entries {
+		e := &entries[i]
+		if e.Name == "cardid" || e.Name == "legacy_cardid" {
+			if found != nil {
+				return nil, fmt.Errorf("%w: ambiguous identity partitions %q and %q", ErrCorrupt, found.Name, e.Name)
+			}
+			found = e
+		}
+	}
+	if found == nil {
+		return nil, nil
+	}
+	if found.Size != CardIDSize {
+		return nil, fmt.Errorf("%w: identity partition %q size %d, want %d", ErrCorrupt, found.Name, found.Size, CardIDSize)
+	}
+	return found, nil
+}
+
+func parsePartitionEntries(table []byte) ([]partitionEntry, error) {
+	var out []partitionEntry
+	seenIdentity := map[string]bool{}
 	for i := 0; i+32 <= len(table) && table[i] == 0xAA && table[i+1] == 0x50; i += 32 {
 		raw := table[i+12 : i+28]
 		if nul := bytes.IndexByte(raw, 0); nul >= 0 {
@@ -838,10 +932,22 @@ func parsePartitions(table []byte) (map[string][2]int, error) {
 		off := int(binary.LittleEndian.Uint32(table[i+4 : i+8]))
 		sz := int(binary.LittleEndian.Uint32(table[i+8 : i+12]))
 		name := string(raw)
-		if _, exists := out[name]; exists && (name == "cardid" || name == "legacy_cardid") {
-			return nil, fmt.Errorf("%w: duplicate identity partition %s", ErrCorrupt, name)
+		if off < 0 || sz <= 0 || int64(off)+int64(sz) > FlashSize {
+			return nil, fmt.Errorf("%w: partition %q out of 8 MB bounds", ErrCorrupt, name)
 		}
-		out[name] = [2]int{off, sz}
+		if name == "cardid" || name == "legacy_cardid" {
+			if seenIdentity[name] {
+				return nil, fmt.Errorf("%w: duplicate identity partition %s", ErrCorrupt, name)
+			}
+			seenIdentity[name] = true
+		}
+		out = append(out, partitionEntry{
+			Name:    name,
+			Type:    table[i+2],
+			Subtype: table[i+3],
+			Offset:  off,
+			Size:    sz,
+		})
 	}
 	return out, nil
 }
