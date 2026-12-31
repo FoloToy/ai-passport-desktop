@@ -25,7 +25,7 @@ import (
 	"github.com/FoloToy/ai-passport-desktop/pkg/syncer"
 )
 
-var version = "0.10.17-dev"
+var version = "0.10.18-dev"
 
 func appTitle() string { return settings.ProductName() }
 
